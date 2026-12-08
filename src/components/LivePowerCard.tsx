@@ -24,7 +24,10 @@ export function LivePowerCard({
   pulseConnected,
   isDemo,
 }: LivePowerCardProps) {
-  const power = formatPower(latest?.power);
+  const exportW = Math.max(0, latest?.powerProduction ?? 0);
+  const importW = Math.max(0, latest?.power ?? 0);
+  const isExporting = exportW > 10 && importW <= 10;
+  const power = formatPower(isExporting ? exportW : latest?.power);
   const minP = formatPower(latest?.minPower);
   const avgP = formatPower(latest?.averagePower);
   const maxP = formatPower(latest?.maxPower);
@@ -64,7 +67,9 @@ export function LivePowerCard({
     <section className="panel" aria-label="Realtidseffekt Tibber Pulse">
       <div className="panel-header">
         <div className="panel-title-group">
-          <span className="panel-eyebrow">Tibber Pulse — Just nu</span>
+          <span className="panel-eyebrow">
+            Tibber Pulse — {isExporting ? 'Exporterar överskott' : 'Netto elnät just nu'}
+          </span>
           <h2 className="panel-heading">Momentan effekt</h2>
         </div>
         <span
@@ -72,19 +77,25 @@ export function LivePowerCard({
             fusePercent >= 85 ? 'alert' : fusePercent >= 65 ? 'warn' : pulseConnected || isDemo ? 'good' : 'neutral'
           }`}
         >
-          {fusePercent >= 85
-            ? `Hög faslast (${fusePercent}%)`
-            : pulseConnected
-              ? 'Strömmar live'
-              : isDemo
-                ? 'Simulerad live'
-                : 'Väntar på Pulse'}
+          {isExporting
+            ? 'Säljer solel'
+            : fusePercent >= 85
+              ? `Hög faslast (${fusePercent}%)`
+              : pulseConnected
+                ? 'Strömmar live'
+                : isDemo
+                  ? 'Simulerad live'
+                  : 'Väntar på Pulse'}
         </span>
       </div>
 
       <div className="big-reading">
-        <span className="big-value" id="live-power-value">
-          {power.value}
+        <span
+          className="big-value"
+          id="live-power-value"
+          style={isExporting ? { color: 'var(--tone-good)' } : undefined}
+        >
+          {isExporting ? `-${power.value}` : power.value}
         </span>
         <span className="big-unit">{power.unit}</span>
       </div>

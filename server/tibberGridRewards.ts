@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import WebSocket from 'ws';
 import type { TibberGridRewards } from '../shared/types.js';
 import type { AppConfig } from './config.js';
@@ -5,6 +7,7 @@ import type { AppConfig } from './config.js';
 const APP_LOGIN_URL = 'https://app.tibber.com/v1/login.credentials';
 const APP_GQL_URL = 'https://app.tibber.com/v4/gql';
 const APP_WS_URL = 'wss://app.tibber.com/v4/gql/ws';
+const APP_USER_AGENT = 'Tibber/24.12.0 (Android; HomeEnergy)';
 
 const STATE_TRANSLATIONS: Record<string, string> = {
   DELIVERING: 'Levererar stödtjänst',
@@ -34,17 +37,27 @@ function translateReason(raw: string | null | undefined): string | null {
   return REASON_TRANSLATIONS[raw] ?? REASON_TRANSLATIONS[raw.toLowerCase()] ?? raw;
 }
 
+interface PersistedJwt {
+  email: string;
+  token: string;
+  fetchedAt: number;
+}
+
 export class TibberGridRewardsClient {
   private readonly config: AppConfig;
+  private readonly jwtFile: string;
   private jwt: string | null = null;
   private jwtFetchedAt = 0;
-  private appHomeId: string | null = null;
   private ws: WebSocket | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private rateLimitedUntil = 0;
+  private lastAttemptAt = 0;
   private latest: TibberGridRewards;
 
   constructor(config: AppConfig) {
     this.config = config;
+    this.jwtFile = path.join(config.dataDir, 'tibber-app-jwt.json');
+    this.loadPersistedJwt();
     const configured = this.isConfigured();
     this.latest = {
       configured,
@@ -58,6 +71,42 @@ export class TibberGridRewardsClient {
       flexDevices: [],
       lastUpdated: null,
     };
+  }
+
+  private loadPersistedJwt() {
+    try {
+      if (!fs.existsSync(this.jwtFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.jwtFile, 'utf-8')) as PersistedJwt;
+      if (
+        parsed?.token &&
+        parsed.email === this.config.tibberAppEmail &&
+        Date.now() - parsed.fetchedAt < 12 * 3600_000
+      ) {
+        this.jwt = parsed.token;
+        this.jwtFetchedAt = parsed.fetchedAt;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private savePersistedJwt(token: string) {
+    this.jwt = token;
+    this.jwtFetchedAt = Date.now();
+    try {
+      fs.mkdirSync(path.dirname(this.jwtFile), { recursive: true });
+      fs.writeFileSync(
+        this.jwtFile,
+        JSON.stringify(
+          { email: this.config.tibberAppEmail, token, fetchedAt: this.jwtFetchedAt },
+          null,
+          2,
+        ),
+        { mode: 0o600 },
+      );
+    } catch {
+      // ignore
+    }
   }
 
   isConfigured(): boolean {
@@ -75,6 +124,13 @@ export class TibberGridRewardsClient {
   async resetAndRefresh(): Promise<TibberGridRewards> {
     this.jwt = null;
     this.jwtFetchedAt = 0;
+    this.rateLimitedUntil = 0;
+    this.lastAttemptAt = 0;
+    try {
+      if (fs.existsSync(this.jwtFile)) fs.unlinkSync(this.jwtFile);
+    } catch {
+      // ignore
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -105,7 +161,7 @@ export class TibberGridRewardsClient {
   }
 
   private async login(): Promise<string> {
-    if (this.jwt && Date.now() - this.jwtFetchedAt < 45 * 60_000) {
+    if (this.jwt && Date.now() - this.jwtFetchedAt < 6 * 3600_000) {
       return this.jwt;
     }
 
@@ -114,7 +170,7 @@ export class TibberGridRewardsClient {
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        'User-Agent': 'HomeEnergyDashboard/1.0',
+        'User-Agent': APP_USER_AGENT,
       },
       body: JSON.stringify({
         '@type': 'login',
@@ -123,8 +179,13 @@ export class TibberGridRewardsClient {
       }),
     });
 
+    if (resp.status === 429) {
+      this.rateLimitedUntil = Date.now() + 15 * 60_000;
+      throw new Error('Tillfällig hastighetsgräns hos Tibber (HTTP 429) — provar automatiskt igen om 15 min.');
+    }
+
     if (!resp.ok) {
-      throw new Error(`Tibber App-inloggning misslyckades (HTTP ${resp.status}). Kontrollera TIBBER_APP_EMAIL/PASSWORD.`);
+      throw new Error(`Tibber App-inloggning misslyckades (HTTP ${resp.status}). Kontrollera e-post & lösenord.`);
     }
 
     const json = (await resp.json()) as { token?: string };
@@ -132,8 +193,7 @@ export class TibberGridRewardsClient {
       throw new Error('Tibber App-API returnerade ingen token.');
     }
 
-    this.jwt = json.token;
-    this.jwtFetchedAt = Date.now();
+    this.savePersistedJwt(json.token);
     return json.token;
   }
 
@@ -143,11 +203,15 @@ export class TibberGridRewardsClient {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
-        'User-Agent': 'HomeEnergyDashboard/1.0',
+        'User-Agent': APP_USER_AGENT,
       },
       body: JSON.stringify({ query, variables }),
     });
 
+    if (resp.status === 429) {
+      this.rateLimitedUntil = Date.now() + 15 * 60_000;
+      throw new Error('Tillfällig hastighetsgräns hos Tibber (HTTP 429) — provar automatiskt igen om 15 min.');
+    }
     if (resp.status === 401) {
       this.jwt = null;
       throw new Error('Tibber App-token utgången (401)');
@@ -168,26 +232,38 @@ export class TibberGridRewardsClient {
       return this.getLatest();
     }
 
-    if (
-      !force &&
-      this.latest.connected &&
-      this.latest.lastUpdated &&
-      Date.now() - Date.parse(this.latest.lastUpdated) < 90_000
-    ) {
+    const now = Date.now();
+    // Respect 429 rate-limit cooldown strictly!
+    if (now < this.rateLimitedUntil) {
+      const minsLeft = Math.max(1, Math.ceil((this.rateLimitedUntil - now) / 60_000));
+      return {
+        ...this.latest,
+        error: `Väntar ut Tibbers hastighetsgräns (provar igen om ~${minsLeft} min).`,
+      };
+    }
+
+    // Throttle normal refreshes to 15 min (and failed retries to 5 min) so we never trigger 429
+    const minGap = this.latest.connected ? 15 * 60_000 : 5 * 60_000;
+    if (!force && this.lastAttemptAt > 0 && now - this.lastAttemptAt < minGap) {
       return this.getLatest();
     }
+    // Even with force=true (e.g. clicking Refresh), don't hammer app.tibber.com more than once per 60s
+    if (force && this.lastAttemptAt > 0 && now - this.lastAttemptAt < 60_000) {
+      return this.getLatest();
+    }
+
+    this.lastAttemptAt = now;
 
     try {
       const token = await this.login();
 
-      // Fetch home id & flex devices (vehicles/chargers)
+      // Single lightweight GraphQL query for home & EV names
       const homeData = await this.queryAppGql<{
         me?: {
           homes?: Array<{
             id: string;
             title?: string;
             electricVehicles?: Array<{ name?: string; shortName?: string }>;
-            chargers?: Array<{ name?: string; title?: string }>;
           }>;
         };
       }>(
@@ -213,66 +289,24 @@ export class TibberGridRewardsClient {
         throw new Error('Hittade inget hem i Tibber App-kontot.');
       }
 
-      this.appHomeId = selected.id;
       const evNames = (selected.electricVehicles ?? [])
         .map((v) => v.shortName || v.name)
         .filter((x): x is string => Boolean(x));
-
-      // Try querying Grid Rewards summary (schema varies slightly over time; fail softly if field renamed)
-      let rewardMonth: number | null = this.latest.rewardCurrentMonth;
-      let rewardTotal: number | null = this.latest.rewardAllTime;
-      let currency = this.latest.currency || 'SEK';
-
-      try {
-        const grSummary = await this.queryAppGql<{
-          me?: {
-            home?: {
-              gridRewards?: {
-                totalReward?: number;
-                currentMonthReward?: number;
-                currency?: string;
-              };
-            };
-          };
-        }>(
-          token,
-          `query ($homeId: String!) {
-            me {
-              home(id: $homeId) {
-                gridRewards {
-                  totalReward
-                  currentMonthReward
-                  currency
-                }
-              }
-            }
-          }`,
-          { homeId: selected.id },
-        );
-        const gr = grSummary?.me?.home?.gridRewards;
-        if (gr) {
-          if (typeof gr.currentMonthReward === 'number') rewardMonth = gr.currentMonthReward;
-          if (typeof gr.totalReward === 'number') rewardTotal = gr.totalReward;
-          if (gr.currency) currency = gr.currency;
-        }
-      } catch {
-        // Optional query; WebSocket subscription below provides live status & earnings
-      }
 
       this.latest = {
         ...this.latest,
         configured: true,
         connected: true,
-        state: this.latest.state === 'Ansluter…' ? 'Redo för Grid Rewards' : this.latest.state,
-        rewardCurrentMonth: rewardMonth,
-        rewardAllTime: rewardTotal,
-        currency,
+        state:
+          this.latest.state === 'Ansluter…' || this.latest.state === 'Kunde inte ansluta'
+            ? 'Redo för Grid Rewards'
+            : this.latest.state,
         flexDevices: evNames.length ? evNames : this.latest.flexDevices,
         lastUpdated: new Date().toISOString(),
         error: undefined,
       };
 
-      // Start live WebSocket subscription for gridRewardStatus(homeId) if not already running
+      // Live WebSocket pushes Grid Rewards state, reason, rewardCurrentMonth & rewardAllTime without HTTP polling!
       this.ensureWebSocket(token, selected.id);
       return this.getLatest();
     } catch (err) {
@@ -281,7 +315,7 @@ export class TibberGridRewardsClient {
         ...this.latest,
         configured: true,
         connected: false,
-        state: 'Kunde inte ansluta',
+        state: this.rateLimitedUntil > Date.now() ? 'Pausad (429)' : 'Kunde inte ansluta',
         error: msg,
       };
       return this.getLatest();
@@ -297,7 +331,7 @@ export class TibberGridRewardsClient {
       const ws = new WebSocket(APP_WS_URL, 'graphql-transport-ws', {
         headers: {
           Authorization: `Bearer ${token}`,
-          'User-Agent': 'HomeEnergyDashboard/1.0',
+          'User-Agent': APP_USER_AGENT,
         },
       });
       this.ws = ws;
@@ -375,8 +409,8 @@ export class TibberGridRewardsClient {
         if (this.isConfigured() && !this.reconnectTimer) {
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
-            this.refresh(true).catch(() => {});
-          }, 90_000);
+            this.refresh(false).catch(() => {});
+          }, 5 * 60_000);
         }
       });
 

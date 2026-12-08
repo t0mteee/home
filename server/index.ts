@@ -367,6 +367,7 @@ async function buildLiveSnapshot(
     consumption: {
       hourly: gqlData?.hourlyConsumption ?? [],
       daily: gqlData?.dailyConsumption ?? [],
+      monthly: gqlData?.monthlyEnergy ?? [],
       monthTotalKwh: gqlData?.monthTotalKwh ?? 0,
       monthTotalCost: gqlData?.monthTotalCost ?? 0,
       monthAvgUnitPrice: gqlData?.monthAvgUnitPrice ?? null,

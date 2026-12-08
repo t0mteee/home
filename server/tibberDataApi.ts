@@ -548,6 +548,12 @@ function normalizeDataApiDevice(raw: any): ConnectedDevice {
 
   const battery = findEntryNumeric(attrs, [/battery|soc|stateOfCharge|chargeLevel/i]);
   const range = findEntryNumeric(attrs, [/range|distance/i]);
+  const rangeKmNorm =
+    range !== null
+      ? range.value > 2000
+        ? Math.round(range.value / 1000)
+        : Math.round(range.value)
+      : null;
   const powerEntry = findEntryNumeric(attrs, [
     /production.*power|solar.*power|power.*flow|current.*power|charging.*power|power$|watt/i,
   ]);
@@ -574,8 +580,8 @@ function normalizeDataApiDevice(raw: any): ConnectedDevice {
       tone: battery.value >= 60 ? 'good' : battery.value <= 20 ? 'warn' : 'neutral',
     });
   }
-  if (range !== null) {
-    metrics.push({ label: 'Räckvidd', value: Math.round(range.value).toString(), unit: 'km' });
+  if (rangeKmNorm !== null) {
+    metrics.push({ label: 'Räckvidd', value: rangeKmNorm.toString(), unit: 'km' });
   }
   if (powerW !== null) {
     metrics.push({
@@ -613,7 +619,7 @@ function normalizeDataApiDevice(raw: any): ConnectedDevice {
     lastUpdated: raw?.lastSeen ?? raw?.updatedAt ?? new Date().toISOString(),
     metrics,
     batteryPercent: battery ? Math.round(battery.value) : null,
-    rangeKm: range ? Math.round(range.value) : null,
+    rangeKm: rangeKmNorm,
     chargingStatus,
     powerW,
     energyTodayKwh,

@@ -446,6 +446,7 @@ export default function App() {
 
         <HistorySummaryCard
           daily={snapshot.consumption.daily}
+          monthly={snapshot.consumption.monthly}
           monthTotalKwh={snapshot.consumption.monthTotalKwh}
           monthTotalCost={snapshot.consumption.monthTotalCost}
           monthAvgUnitPrice={snapshot.consumption.monthAvgUnitPrice}

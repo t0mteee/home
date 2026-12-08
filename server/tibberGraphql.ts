@@ -1,6 +1,7 @@
 import type {
   ConsumptionPoint,
   DailyConsumptionPoint,
+  MonthlyEnergyPoint,
   PriceLevel,
   PricePoint,
 } from '../shared/types.js';
@@ -22,6 +23,7 @@ export interface TibberGraphqlData {
   tomorrowPrices: PricePoint[];
   hourlyConsumption: ConsumptionPoint[];
   dailyConsumption: DailyConsumptionPoint[];
+  monthlyEnergy: MonthlyEnergyPoint[];
   monthTotalKwh: number;
   monthTotalCost: number;
   monthAvgUnitPrice: number | null;
@@ -116,6 +118,24 @@ function buildOverviewQuery(useQuarterHourly: boolean): string {
             }
           }
           dailyProduction: production(resolution: DAILY, last: 31) {
+            nodes {
+              from
+              to
+              production
+              profit
+            }
+          }
+          monthlyConsumption: consumption(resolution: MONTHLY, last: 12) {
+            nodes {
+              from
+              to
+              consumption
+              cost
+              unitPrice
+              currency
+            }
+          }
+          monthlyProduction: production(resolution: MONTHLY, last: 12) {
             nodes {
               from
               to
@@ -294,6 +314,44 @@ export async function fetchTibberGraphqlOverview(
   const monthAvgUnitPrice =
     monthTotalKwh > 0 ? Number((monthTotalCost / monthTotalKwh).toFixed(3)) : null;
 
+  const rawMonthlyProd: any[] = home.monthlyProduction?.nodes ?? [];
+  const monthlyProdMap = new Map<string, { production: number; profit: number }>();
+  for (const mp of rawMonthlyProd) {
+    if (mp?.from && mp.production != null) {
+      monthlyProdMap.set(mp.from.slice(0, 7), {
+        production: Number(mp.production ?? 0),
+        profit: Number(mp.profit ?? 0),
+      });
+    }
+  }
+
+  const rawMonthlyCons: any[] = home.monthlyConsumption?.nodes ?? [];
+  const monthlyMap = new Map<string, MonthlyEnergyPoint>();
+  for (const mc of rawMonthlyCons) {
+    if (!mc?.from) continue;
+    const key = mc.from.slice(0, 7);
+    const consKwh = Number(mc.consumption ?? 0);
+    const cost = Number(mc.cost ?? 0);
+    const prod = monthlyProdMap.get(key);
+    const prodKwh = prod?.production ?? 0;
+    const profit = prod?.profit ?? 0;
+    monthlyMap.set(key, {
+      from: mc.from,
+      to: mc.to,
+      monthKey: key,
+      consumptionKwh: Number(consKwh.toFixed(1)),
+      cost: Number(cost.toFixed(2)),
+      productionKwh: Number(prodKwh.toFixed(1)),
+      profit: Number(profit.toFixed(2)),
+      netCost: Number((cost - profit).toFixed(2)),
+      avgUnitPrice: consKwh > 0 ? Number((cost / consKwh).toFixed(3)) : null,
+      currency: mc.currency ?? detectedCurrency,
+    });
+  }
+  const monthlyEnergy = Array.from(monthlyMap.values()).sort((a, b) =>
+    b.monthKey.localeCompare(a.monthKey),
+  );
+
   const addressParts = [home.address?.address1, home.address?.city].filter(Boolean);
 
   const result: TibberGraphqlData = {
@@ -311,6 +369,7 @@ export async function fetchTibberGraphqlOverview(
     tomorrowPrices,
     hourlyConsumption,
     dailyConsumption,
+    monthlyEnergy,
     monthTotalKwh,
     monthTotalCost,
     monthAvgUnitPrice,

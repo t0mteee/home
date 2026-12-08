@@ -324,12 +324,14 @@ export function NibeCard({
                       [0, 'Ekonomi'],
                       [1, 'Normal'],
                       [2, 'Lyx'],
+                      [4, 'Smart'],
                     ] as const).map(([val, label]) => (
                       <button
                         key={val}
                         id={`btn-hw-mode-${val}`}
                         type="button"
                         className={hwDemand === val ? 'active' : ''}
+                        aria-pressed={hwDemand === val}
                         disabled={busyCmd !== null}
                         onClick={() => sendControl({ type: 'hot_water_demand', mode: val })}
                       >

@@ -411,6 +411,14 @@ export function getDemoSnapshot(
     consumption: {
       hourly,
       daily,
+      monthly: [
+        { from: '2026-11-01T00:00:00Z', to: '2026-12-01T00:00:00Z', monthKey: '2026-11', consumptionKwh: 1082, cost: 1148, productionKwh: 42, profit: 38, netCost: 1110, avgUnitPrice: 1.06, currency: 'SEK' },
+        { from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z', monthKey: '2026-10', consumptionKwh: 745, cost: 692, productionKwh: 165, profit: 142, netCost: 550, avgUnitPrice: 0.93, currency: 'SEK' },
+        { from: '2026-09-01T00:00:00Z', to: '2026-10-01T00:00:00Z', monthKey: '2026-09', consumptionKwh: 468, cost: 398, productionKwh: 388, profit: 312, netCost: 86, avgUnitPrice: 0.85, currency: 'SEK' },
+        { from: '2026-08-01T00:00:00Z', to: '2026-09-01T00:00:00Z', monthKey: '2026-08', consumptionKwh: 384, cost: 294, productionKwh: 512, profit: 368, netCost: -74, avgUnitPrice: 0.77, currency: 'SEK' },
+        { from: '2026-07-01T00:00:00Z', to: '2026-08-01T00:00:00Z', monthKey: '2026-07', consumptionKwh: 342, cost: 241, productionKwh: 618, profit: 412, netCost: -171, avgUnitPrice: 0.70, currency: 'SEK' },
+        { from: '2026-06-01T00:00:00Z', to: '2026-07-01T00:00:00Z', monthKey: '2026-06', consumptionKwh: 356, cost: 268, productionKwh: 645, profit: 458, netCost: -190, avgUnitPrice: 0.75, currency: 'SEK' },
+      ],
       monthTotalKwh: 326.4,
       monthTotalCost: 348.9,
       monthAvgUnitPrice: 1.07,

@@ -36,6 +36,19 @@ export interface DailyConsumptionPoint {
   currency: string;
 }
 
+export interface MonthlyEnergyPoint {
+  from: string;
+  to: string;
+  monthKey: string; // YYYY-MM
+  consumptionKwh: number;
+  cost: number;
+  productionKwh: number;
+  profit: number;
+  netCost: number;
+  avgUnitPrice: number | null;
+  currency: string;
+}
+
 export interface LiveMeasurement {
   timestamp: string;
   power: number; // W
@@ -280,6 +293,7 @@ export interface DashboardSnapshot {
   consumption: {
     hourly: ConsumptionPoint[];
     daily: DailyConsumptionPoint[];
+    monthly: MonthlyEnergyPoint[];
     monthTotalKwh: number;
     monthTotalCost: number;
     monthAvgUnitPrice: number | null;
