@@ -200,6 +200,9 @@ async function buildLiveSnapshot(
       defrostLabel,
       exhaustAirTemp: modbusNibe.exhaustAirTemp ?? myUplinkData?.exhaustAirTemp ?? null,
       extractAirTemp: modbusNibe.extractAirTemp ?? myUplinkData?.extractAirTemp ?? null,
+      airflowM3h: modbusNibe.airflowM3h ?? myUplinkData?.airflowM3h ?? null,
+      airflowDiffPressurePa:
+        modbusNibe.airflowDiffPressurePa ?? myUplinkData?.airflowDiffPressurePa ?? null,
       fanSpeedPct: modbusNibe.fanSpeedPct ?? myUplinkData?.fanSpeedPct ?? null,
       pumpSpeedPct: modbusNibe.pumpSpeedPct ?? myUplinkData?.pumpSpeedPct ?? null,
     };
@@ -234,6 +237,8 @@ async function buildLiveSnapshot(
       defrostLabel: myUplinkData.defrostLabel,
       exhaustAirTemp: myUplinkData.exhaustAirTemp,
       extractAirTemp: myUplinkData.extractAirTemp,
+      airflowM3h: myUplinkData.airflowM3h,
+      airflowDiffPressurePa: myUplinkData.airflowDiffPressurePa,
       fanSpeedPct: myUplinkData.fanSpeedPct,
       pumpSpeedPct: myUplinkData.pumpSpeedPct,
       lastUpdated: myUplinkData.lastUpdated,
@@ -717,7 +722,7 @@ app.post('/api/nibe/control', async (req, res) => {
     return;
   }
 
-  const { type, hours, offset, mode, block } = req.body ?? {};
+  const { type, hours, offset, mode, block, percent } = req.body ?? {};
 
   if (type === 'hot_water' && typeof hours === 'number') {
     const result = await writeNibeControl(modbusCfg, { type: 'hot_water', hours });
@@ -733,6 +738,21 @@ app.post('/api/nibe/control', async (req, res) => {
 
   if (type === 'curve_offset' && typeof offset === 'number') {
     const result = await writeNibeControl(modbusCfg, { type: 'curve_offset', offset });
+    res.status(result.ok ? 200 : 400).json(result);
+    return;
+  }
+
+  if (type === 'fan_speed_normal' && typeof percent === 'number') {
+    const result = await writeNibeControl(modbusCfg, { type: 'fan_speed_normal', percent });
+    res.status(result.ok ? 200 : 400).json(result);
+    return;
+  }
+
+  if (
+    type === 'ventilation_mode' &&
+    (mode === 0 || mode === 1 || mode === 2 || mode === 3 || mode === 4)
+  ) {
+    const result = await writeNibeControl(modbusCfg, { type: 'ventilation_mode', mode });
     res.status(result.ok ? 200 : 400).json(result);
     return;
   }

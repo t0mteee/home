@@ -228,7 +228,12 @@ export function getDemoSnapshot(
     alarmCode: null,
     exhaustAirTemp: 21.1,
     extractAirTemp: -2.4,
+    airflowM3h: 168.4,
+    airflowRefM3h: 172.0,
+    airflowDiffPressurePa: 42.5,
     fanSpeedPct: 58,
+    fanSpeedNormalPct: 58,
+    ventilationMode: 0,
     pumpSpeedPct: 85,
     calculatedSupplyTemp: 31.5,
     roomSensors: [

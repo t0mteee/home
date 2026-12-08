@@ -58,6 +58,8 @@ export interface MyUplinkExtractedData {
   defrostLabel: string | null;
   exhaustAirTemp: number | null;
   extractAirTemp: number | null;
+  airflowM3h: number | null;
+  airflowDiffPressurePa: number | null;
   fanSpeedPct: number | null;
   pumpSpeedPct: number | null;
   lastUpdated: string | null;
@@ -617,6 +619,20 @@ export class MyUplinkClient {
       valueCheck: (v) => v >= 0 && v <= 100,
     });
 
+    const airflowPt = findPoint(this.lastRawPoints, {
+      ids: ['40050'],
+      namePatterns: [/air\s*flow|luftflöde|\bbp16\b/i],
+      excludePatterns: [/ref|diff|reduc|defrost|avfrost|limit|gräns/i],
+      unitFilter: /m³\/h|m3\/h/i,
+      valueCheck: (v) => v >= 0 && v <= 1000,
+    });
+
+    const diffPressurePt = findPoint(this.lastRawPoints, {
+      namePatterns: [/diff.*pr|difftryck|\bbp16\b|\bbp15\b/i],
+      unitFilter: /\bpa\b/i,
+      valueCheck: (v) => v >= -50 && v <= 1000,
+    });
+
     const addHoursTotal = addHoursTotalPt ? Number(addHoursTotalPt.value.toFixed(1)) : null;
     const addHoursHotWater = addHoursHwPt ? Number(addHoursHwPt.value.toFixed(1)) : null;
     const addHoursHeating =
@@ -656,6 +672,8 @@ export class MyUplinkClient {
       defrostLabel,
       exhaustAirTemp: exhaustAirPt ? Number(exhaustAirPt.value.toFixed(1)) : null,
       extractAirTemp: extractAirPt ? Number(extractAirPt.value.toFixed(1)) : null,
+      airflowM3h: airflowPt ? Number(airflowPt.value.toFixed(1)) : null,
+      airflowDiffPressurePa: diffPressurePt ? Number(diffPressurePt.value.toFixed(1)) : null,
       fanSpeedPct: fanPt ? Math.round(fanPt.value) : null,
       pumpSpeedPct: pumpPt ? Math.round(pumpPt.value) : null,
       lastUpdated: new Date().toISOString(),

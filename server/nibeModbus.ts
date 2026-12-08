@@ -29,17 +29,25 @@ const REGISTERS: Record<string, RegisterDef> = {
   heatingCurve: { address: 26, fc: 3, scale: 1, signed: true }, // Heating curve
   curveOffset: { address: 30, fc: 3, scale: 1, signed: true }, // Curve offset (-10..+10)
   hotWaterDemand: { address: 56, fc: 3, scale: 1, signed: false }, // 0=Ekonomi, 1=Normal, 2=Lyx, 4=Smart
+  ventilationMode: { address: 104, fc: 3, scale: 1, signed: false }, // 0=Normal, 1..4=Hastighet 1..4
+  fanSpeedNormalPct: { address: 109, fc: 3, scale: 1, signed: false }, // Normal fläkthastighet (%)
+  airflowM3h: { address: 425, fc: 4, scale: 10, signed: true }, // Luftflöde (BP16, m³/h)
   moreHotWater: { address: 697, fc: 3, scale: 1, signed: false }, // 0=Off, 3=3h, 6=6h, 12=12h, 24=24h
   calculatedSupplyTemp: { address: 1017, fc: 4, scale: 10, signed: true }, // Beräknad framledning
   priority: { address: 1028, fc: 4, scale: 1, signed: false }, // 10=Off, 20=HW, 30=Heat, 40=Pool, 60=Cool
   activeAdditionSteps: { address: 1029, fc: 4, scale: 1, signed: false }, // Active add. heat steps
+  airflowRefM3h: { address: 1043, fc: 4, scale: 10, signed: true }, // Referensluftflöde (m³/h)
   compressorHz: { address: 1046, fc: 4, scale: 10, signed: false }, // Inverter frequency (Hz * 10)
   pumpSpeedPct: { address: 1102, fc: 4, scale: 1, signed: false }, // GP1 (%)
-  defrostRaw: { address: 1805, fc: 4, scale: 1, signed: false }, // 0=Av, 1=Aktiv, 2=Passiv (optional)
+  defrostRaw: { address: 1805, fc: 4, scale: 1, signed: false }, // 0=Av, 1=Aktiv, 2=Passiv (slave 1)
+  defrostMain: { address: 1819, fc: 4, scale: 1, signed: false }, // 0=Av, 1=Aktiv, 2=Passiv (S735 EB100-EP14)
   alarmCode: { address: 1975, fc: 4, scale: 1, signed: false }, // Larmnummer
+  airflowDiffPressureBp15Pa: { address: 2130, fc: 4, scale: 10, signed: true }, // Difftryck luftflöde BP15 (Pa)
+  airflowUnfilteredM3h: { address: 2131, fc: 4, scale: 10, signed: true }, // Ofiltrerat luftflöde BP16 (m³/h)
   fanSpeedPct: { address: 2133, fc: 4, scale: 1, signed: false }, // Fläkt GQ2 (%) (S735)
   alarmActive: { address: 2195, fc: 4, scale: 1, signed: false }, // 0=Inget larm, 1=Aktivt larm
   diverterValve: { address: 2196, fc: 4, scale: 1, signed: false }, // QN10: 0=Värme, 1=Varmvatten
+  airflowDiffPressureBp16Pa: { address: 2374, fc: 4, scale: 10, signed: true }, // Difftryck luftflöde BP16 (Pa)
   electricalAdditionKw: { address: 1027, fc: 4, scale: 100, signed: false }, // kW * 100
 };
 
@@ -272,7 +280,14 @@ export async function readNibeModbus(
             ? Math.round(values.activeAdditionSteps)
             : null;
 
-        const defrostCode = values.defrostRaw != null ? Math.round(values.defrostRaw) : null;
+        const defrostMainCode = values.defrostMain != null ? Math.round(values.defrostMain) : null;
+        const defrostSlaveCode = values.defrostRaw != null ? Math.round(values.defrostRaw) : null;
+        const defrostCode =
+          defrostMainCode === 1 || defrostMainCode === 2
+            ? defrostMainCode
+            : defrostSlaveCode === 1 || defrostSlaveCode === 2
+              ? defrostSlaveCode
+              : (defrostMainCode ?? defrostSlaveCode);
         const defrostState: 'off' | 'active' | 'passive' | null =
           defrostCode === 1 ? 'active' : defrostCode === 2 ? 'passive' : defrostCode === 0 ? 'off' : null;
         const defrostLabel =
@@ -295,9 +310,33 @@ export async function readNibeModbus(
           values.extractAirTemp != null && values.extractAirTemp >= -30 && values.extractAirTemp <= 40
             ? values.extractAirTemp
             : null;
+
+        const rawAirflow = values.airflowM3h ?? values.airflowUnfilteredM3h;
+        const airflowM3h =
+          rawAirflow != null && rawAirflow >= 0 && rawAirflow <= 1000
+            ? Number(rawAirflow.toFixed(1))
+            : null;
+        const airflowRefM3h =
+          values.airflowRefM3h != null && values.airflowRefM3h >= 0 && values.airflowRefM3h <= 1000
+            ? Number(values.airflowRefM3h.toFixed(1))
+            : null;
+        const rawDiffPa = values.airflowDiffPressureBp16Pa ?? values.airflowDiffPressureBp15Pa;
+        const airflowDiffPressurePa =
+          rawDiffPa != null && rawDiffPa >= -50 && rawDiffPa <= 1000
+            ? Number(rawDiffPa.toFixed(1))
+            : null;
+
         const fanSpeedPct =
           values.fanSpeedPct != null && values.fanSpeedPct >= 0 && values.fanSpeedPct <= 100
             ? Math.round(values.fanSpeedPct)
+            : null;
+        const fanSpeedNormalPct =
+          values.fanSpeedNormalPct != null && values.fanSpeedNormalPct >= 0 && values.fanSpeedNormalPct <= 100
+            ? Math.round(values.fanSpeedNormalPct)
+            : null;
+        const ventilationMode =
+          values.ventilationMode != null && values.ventilationMode >= 0 && values.ventilationMode <= 4
+            ? Math.round(values.ventilationMode)
             : null;
         const pumpSpeedPct =
           values.pumpSpeedPct != null && values.pumpSpeedPct >= 0 && values.pumpSpeedPct <= 100
@@ -371,7 +410,12 @@ export async function readNibeModbus(
           alarmCode,
           exhaustAirTemp,
           extractAirTemp,
+          airflowM3h,
+          airflowRefM3h,
+          airflowDiffPressurePa,
           fanSpeedPct,
+          fanSpeedNormalPct,
+          ventilationMode,
           pumpSpeedPct,
           calculatedSupplyTemp,
           settings: {
@@ -408,6 +452,8 @@ export type NibeControlCommand =
   | { type: 'hot_water'; hours: number }
   | { type: 'hot_water_demand'; mode: 0 | 1 | 2 | 4 }
   | { type: 'curve_offset'; offset: number }
+  | { type: 'fan_speed_normal'; percent: number }
+  | { type: 'ventilation_mode'; mode: 0 | 1 | 2 | 3 | 4 }
   | { type: 'block_addition'; block: boolean };
 
 export async function writeNibeControl(
@@ -438,6 +484,19 @@ export async function writeNibeControl(
           } else {
             res = await writeSingleHoldingRegister(socket, cfg.unitId, 2741, command.block ? 1 : 0);
           }
+        } else if (command.type === 'fan_speed_normal') {
+          // Safe clamp 25..100% on S735 normal exhaust fan speed (FC03 reg 109) and ensure Normal mode (reg 104 = 0)
+          const pct = Math.max(25, Math.min(100, Math.round(command.percent)));
+          const rSpeed = await writeSingleHoldingRegister(socket, cfg.unitId, 109, pct);
+          if (!rSpeed.ok) {
+            res = rSpeed;
+          } else {
+            await writeSingleHoldingRegister(socket, cfg.unitId, 104, 0);
+            res = rSpeed;
+          }
+        } else if (command.type === 'ventilation_mode') {
+          const modeVal = Math.max(0, Math.min(4, Math.round(command.mode)));
+          res = await writeSingleHoldingRegister(socket, cfg.unitId, 104, modeVal);
         } else {
           const address =
             command.type === 'hot_water'

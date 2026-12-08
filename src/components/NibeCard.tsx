@@ -139,7 +139,9 @@ export function NibeCard({
     payload:
       | { type: 'hot_water'; hours: number }
       | { type: 'hot_water_demand'; mode: 0 | 1 | 2 | 4 }
-      | { type: 'curve_offset'; offset: number },
+      | { type: 'curve_offset'; offset: number }
+      | { type: 'fan_speed_normal'; percent: number }
+      | { type: 'ventilation_mode'; mode: 0 | 1 | 2 | 3 | 4 },
   ) => {
     setBusyCmd(payload.type);
     setFeedback(null);
@@ -157,6 +159,13 @@ export function NibeCard({
         });
       } else {
         const modeNames: Record<number, string> = { 0: 'Ekonomi', 1: 'Normal', 2: 'Lyx', 4: 'Smart' };
+        const ventNames: Record<number, string> = {
+          0: 'Normal',
+          1: 'Läge 1',
+          2: 'Läge 2',
+          3: 'Läge 3',
+          4: 'Läge 4',
+        };
         setFeedback({
           tone: 'good',
           text:
@@ -166,7 +175,11 @@ export function NibeCard({
                 : 'Extra varmvatten avstängt.'
               : payload.type === 'hot_water_demand'
                 ? `Varmvattenläge ändrat till ${modeNames[payload.mode]} (kompressor-prioriterat).`
-                : `Kurvförskjutning ändrad till ${payload.offset > 0 ? `+${payload.offset}` : payload.offset}.`,
+                : payload.type === 'fan_speed_normal'
+                  ? `Fläkthastighet (Normal) ändrad till ${payload.percent} %.`
+                  : payload.type === 'ventilation_mode'
+                    ? `Ventilationsläge ändrat till ${ventNames[payload.mode]}.`
+                    : `Kurvförskjutning ändrad till ${payload.offset > 0 ? `+${payload.offset}` : payload.offset}.`,
         });
         setTimeout(() => onRefresh(), 800);
       }
@@ -409,6 +422,8 @@ export function NibeCard({
 
           {(nibe.exhaustAirTemp != null ||
             nibe.extractAirTemp != null ||
+            nibe.airflowM3h != null ||
+            nibe.airflowDiffPressurePa != null ||
             nibe.fanSpeedPct != null ||
             nibe.pumpSpeedPct != null ||
             nibe.calculatedSupplyTemp != null) && (
@@ -418,6 +433,23 @@ export function NibeCard({
                   <span>Frånluft → Avluft</span>
                   <strong>
                     {formatTemp(nibe.exhaustAirTemp)} → {formatTemp(nibe.extractAirTemp)}
+                  </strong>
+                </div>
+              )}
+              {nibe.airflowM3h != null && (
+                <div className="stat-cell">
+                  <span>Luftflöde (BP16)</span>
+                  <strong>
+                    {Math.round(nibe.airflowM3h)} m³/h
+                    {nibe.airflowRefM3h != null ? ` (ref ${Math.round(nibe.airflowRefM3h)})` : ''}
+                  </strong>
+                </div>
+              )}
+              {nibe.airflowDiffPressurePa != null && (
+                <div className="stat-cell">
+                  <span>Difftryck luftflöde</span>
+                  <strong>
+                    {nibe.airflowDiffPressurePa.toFixed(1).replace('.', ',')} Pa
                   </strong>
                 </div>
               )}
@@ -505,6 +537,83 @@ export function NibeCard({
                   </div>
                 )}
               </div>
+
+              {/* Fan speed stepper (-/+ 5%) + Ventilation mode selector */}
+              {(nibe.fanSpeedNormalPct != null || nibe.fanSpeedPct != null) && (
+                <div className="nibe-controls-row">
+                  {(() => {
+                    const currentFanTarget = nibe.fanSpeedNormalPct ?? nibe.fanSpeedPct ?? 60;
+                    const ventMode = nibe.ventilationMode ?? 0;
+                    return (
+                      <>
+                        <div className="stepper-control" aria-label="Fläkthastighet (normal)">
+                          <span className="stepper-label">
+                            Fläkt ({ventMode === 0 ? 'Normal' : `Läge ${ventMode}`}):{' '}
+                            {nibe.fanSpeedPct ?? currentFanTarget} %
+                          </span>
+                          <button
+                            id="btn-fan-minus"
+                            type="button"
+                            className="icon-btn"
+                            style={{ height: 28, padding: '0 8px' }}
+                            disabled={busyCmd !== null || currentFanTarget <= 25}
+                            onClick={() =>
+                              sendControl({
+                                type: 'fan_speed_normal',
+                                percent: Math.max(25, Math.round(currentFanTarget - 5)),
+                              })
+                            }
+                            aria-label="Minska fläkthastighet 5 %"
+                          >
+                            <Minus size={13} />
+                          </button>
+                          <button
+                            id="btn-fan-plus"
+                            type="button"
+                            className="icon-btn"
+                            style={{ height: 28, padding: '0 8px' }}
+                            disabled={busyCmd !== null || currentFanTarget >= 100}
+                            onClick={() =>
+                              sendControl({
+                                type: 'fan_speed_normal',
+                                percent: Math.min(100, Math.round(currentFanTarget + 5)),
+                              })
+                            }
+                            aria-label="Höj fläkthastighet 5 %"
+                          >
+                            <Plus size={13} />
+                          </button>
+                        </div>
+
+                        <div className="hw-mode-group" aria-label="Ventilationsläge">
+                          <span className="stepper-label">Fläktläge:</span>
+                          <div className="segmented">
+                            {([
+                              [0, 'Normal'],
+                              [1, '1'],
+                              [2, '2'],
+                              [3, '3'],
+                              [4, '4'],
+                            ] as const).map(([val, label]) => (
+                              <button
+                                key={val}
+                                id={`btn-vent-mode-${val}`}
+                                type="button"
+                                className={ventMode === val ? 'active' : ''}
+                                aria-pressed={ventMode === val}
+                                disabled={busyCmd !== null}
+                                onClick={() => sendControl({ type: 'ventilation_mode', mode: val })}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
 
               <div className="nibe-controls-row">
                 <button

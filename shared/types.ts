@@ -184,7 +184,12 @@ export interface NibeTelemetry {
   alarmCode?: number | null;
   exhaustAirTemp?: number | null; // Frånluft (BT20)
   extractAirTemp?: number | null; // Avluft (BT21)
+  airflowM3h?: number | null; // Luftflöde (BP16, m³/h)
+  airflowRefM3h?: number | null; // Referensluftflöde (m³/h)
+  airflowDiffPressurePa?: number | null; // Difftryck luftflöde (BP16/BP15, Pa)
   fanSpeedPct?: number | null; // Fläkt GQ2 (%)
+  fanSpeedNormalPct?: number | null; // Inställd normalfläkt (%)
+  ventilationMode?: number | null; // 0=Normal, 1..4=Hastighet 1..4
   pumpSpeedPct?: number | null; // Värmebärarpump GP1 (%)
   calculatedSupplyTemp?: number | null; // Beräknad framledning (°C)
   roomSensors?: NibeRoomSensor[];
