@@ -44,11 +44,16 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
       detail:
         'Direktel är 3–4× dyrare än kompressorn. Kolla fliken "Elpatron" för marginal, startgräns och historik.',
     });
-  } else if (nibe.settings?.marginToAdditionDm != null && nibe.settings.marginToAdditionDm <= 220) {
+  } else if (
+    nibe.degreeMinutes != null &&
+    nibe.degreeMinutes < 0 &&
+    nibe.settings?.marginToAdditionDm != null &&
+    nibe.settings.marginToAdditionDm <= 220
+  ) {
     tips.push({
       tone: 'warn',
       title: `${nibe.settings.marginToAdditionDm} GM kvar till elpatronstart`,
-      detail: `Nuvarande ${Math.round(nibe.degreeMinutes ?? 0)} GM mot startgräns ${nibe.settings.startAdditionDm} GM. Öppna termostater fullt om kylan håller i sig.`,
+      detail: `Nuvarande ${Math.round(nibe.degreeMinutes)} GM mot startgräns ${nibe.settings.startAdditionDm} GM. Öppna termostater fullt om kylan håller i sig.`,
     });
   }
 

@@ -56,20 +56,34 @@ export interface MyUplinkExtractedData {
 
 function findPoint(
   points: MyUplinkPoint[],
-  ids: string[],
-  namePatterns: RegExp[],
-  unitFilter?: RegExp,
+  opts: {
+    ids?: string[];
+    namePatterns?: RegExp[];
+    excludePatterns?: RegExp[];
+    unitFilter?: RegExp;
+    excludeUnits?: RegExp;
+    valueCheck?: (v: number) => boolean;
+  },
 ): MyUplinkPoint | null {
-  for (const id of ids) {
-    const exact = points.find((p) => String(p.parameterId) === id);
-    if (exact && Number.isFinite(exact.value)) return exact;
+  const passes = (p: MyUplinkPoint) => {
+    if (!Number.isFinite(p.value)) return false;
+    const name = `${p.parameterName ?? ''} ${p.category ?? ''}`;
+    const unit = p.parameterUnit ?? '';
+    if (opts.excludePatterns?.some((re) => re.test(name))) return false;
+    if (opts.unitFilter && !opts.unitFilter.test(unit)) return false;
+    if (opts.excludeUnits && opts.excludeUnits.test(unit)) return false;
+    if (opts.valueCheck && !opts.valueCheck(p.value)) return false;
+    return true;
+  };
+
+  for (const id of opts.ids ?? []) {
+    const exact = points.find((p) => String(p.parameterId) === id && passes(p));
+    if (exact) return exact;
   }
-  for (const pat of namePatterns) {
+  for (const pat of opts.namePatterns ?? []) {
     const hit = points.find((p) => {
       const name = `${p.parameterName ?? ''} ${p.category ?? ''}`;
-      if (!pat.test(name)) return false;
-      if (unitFilter && !unitFilter.test(p.parameterUnit ?? '')) return false;
-      return Number.isFinite(p.value);
+      return pat.test(name) && passes(p);
     });
     if (hit) return hit;
   }
@@ -133,7 +147,7 @@ export class MyUplinkClient {
 
   createAuthorizeUrl(requestOrigin?: string): string {
     if (!this.isConfigured()) {
-      throw new Error('MYUPLINK_CLIENT_ID och MYUPLINK_CLIENT_SECRET saknas i .env.local.');
+      throw new Error('MYUPLINK_CLIENT_ID och MYUPLINK_CLIENT_SECRET saknas.');
     }
 
     const redirectUri =
@@ -141,7 +155,6 @@ export class MyUplinkClient {
     const state = crypto.randomBytes(16).toString('hex');
     this.pendingStates.set(state, { redirectUri, createdAt: Date.now() });
 
-    // Clean stale states > 15 min
     for (const [k, v] of this.pendingStates.entries()) {
       if (Date.now() - v.createdAt > 15 * 60_000) this.pendingStates.delete(k);
     }
@@ -242,7 +255,7 @@ export class MyUplinkClient {
   }
 
   getRawPointsDebug() {
-    return this.lastRawPoints.slice(0, 200).map((p) => ({
+    return this.lastRawPoints.map((p) => ({
       id: p.parameterId,
       name: p.parameterName,
       value: p.value,
@@ -298,120 +311,128 @@ export class MyUplinkClient {
     const points = (await pointsResp.json()) as MyUplinkPoint[];
     this.lastRawPoints = Array.isArray(points) ? points : [];
 
-    const indoorHumidityPt = findPoint(
-      this.lastRawPoints,
-      ['13641', '13640', '40033'],
-      [/relative\s*humidity|relativ\s*luftfukt|luftfuktighet|humidity|ths/i],
-      /%|rh/i,
-    );
+    // NOTE: Only use verified myUplink 4/5-digit parameter IDs + strict name/unit matching
+    // (never small Modbus register numbers like 8 or 11 which mean different things in myUplink!)
+    const indoorHumidityPt = findPoint(this.lastRawPoints, {
+      ids: ['13641', '13640', '40942', '40943', '40944'],
+      namePatterns: [/relative\s*humidity|relativ\s*luftfukt|luftfuktighet|humidity|\bths\b/i],
+      excludePatterns: [/fan|fläkt|pump|speed|hastighet|pwm|valve/i],
+      unitFilter: /%|rh/i,
+      valueCheck: (v) => v >= 5 && v <= 100,
+    });
 
-    const indoorTempPt = findPoint(
-      this.lastRawPoints,
-      ['40033', '13639', '26'],
-      [/room\s*temp|bt50|rumstemp/i],
-      /°c|c/i,
-    );
+    const indoorTempPt = findPoint(this.lastRawPoints, {
+      ids: ['40033', '13639', '40941'],
+      namePatterns: [/\bbt50\b|room\s*temp|rumstemp|\bths\b.*temp|\brmu\b.*temp|\brts\b/i],
+      excludePatterns: [/setpoint|target|börvärde|offset|min|max|outdoor|ute|supply|return|exhaust|frånluft/i],
+      unitFilter: /°c|\bc\b/i,
+      valueCheck: (v) => v >= 5 && v <= 35,
+    });
 
-    const outdoorTempPt = findPoint(
-      this.lastRawPoints,
-      ['40004', '1'],
-      [/outdoor\s*temp|bt1|utetemp/i],
-      /°c|c/i,
-    );
+    const outdoorTempPt = findPoint(this.lastRawPoints, {
+      ids: ['40004'],
+      namePatterns: [/\bbt1\b|current\s*outdoor|outdoor\s*temp|utetemp/i],
+      excludePatterns: [/avg|average|medel|min|max|stop/i],
+      unitFilter: /°c|\bc\b/i,
+    });
 
-    const hotWaterPt = findPoint(
-      this.lastRawPoints,
-      ['40013', '8'],
-      [/hot\s*water\s*top|bt7|varmvatten\s*topp/i],
-      /°c|c/i,
-    );
+    const hotWaterPt = findPoint(this.lastRawPoints, {
+      ids: ['40013'],
+      namePatterns: [/\bbt7\b|hot\s*water\s*top|varmvatten\s*topp/i],
+      excludePatterns: [/supply|framledning|return|start|stop|charge|charging/i],
+      unitFilter: /°c|\bc\b/i,
+      valueCheck: (v) => v >= 15 && v <= 85,
+    });
 
-    const supplyPt = findPoint(
-      this.lastRawPoints,
-      ['40008', '5'],
-      [/supply\s*line|bt2|framledning/i],
-      /°c|c/i,
-    );
+    const supplyPt = findPoint(this.lastRawPoints, {
+      ids: ['40008'],
+      namePatterns: [/\bbt2\b|supply\s*line|framledning/i],
+      excludePatterns: [/calc|beräkn|max|min|external|bt25/i],
+      unitFilter: /°c|\bc\b/i,
+    });
 
-    const returnPt = findPoint(
-      this.lastRawPoints,
-      ['40012', '7'],
-      [/return\s*line|bt3|retur/i],
-      /°c|c/i,
-    );
+    const returnPt = findPoint(this.lastRawPoints, {
+      ids: ['40012'],
+      namePatterns: [/\bbt3\b|return\s*line|returledning/i],
+      excludePatterns: [/max|min/i],
+      unitFilter: /°c|\bc\b/i,
+    });
 
-    const dmPt = findPoint(
-      this.lastRawPoints,
-      ['40940', '43005', '11'],
-      [/degree\s*minutes|gradminuter/i],
-    );
+    const dmPt = findPoint(this.lastRawPoints, {
+      ids: ['40940', '43005'],
+      namePatterns: [/^degree\s*minutes|gradminuter/i],
+      excludePatterns: [/start|diff|addition|tillsats|compressor|kompressor/i],
+      excludeUnits: /°c|kw|hz|%/i,
+      valueCheck: (v) => v >= -2000 && v <= 200,
+    });
 
-    const compHzPt = findPoint(
-      this.lastRawPoints,
-      ['43136', '1046'],
-      [/current\s*compr.*freq|kompressorfrekvens/i],
-      /hz/i,
-    );
+    const compHzPt = findPoint(this.lastRawPoints, {
+      ids: ['43136', '41778'],
+      namePatterns: [/current\s*compr.*freq|compressor\s*freq|kompressorfrekvens/i],
+      excludePatterns: [/max|min|allowed|tillåten/i],
+      unitFilter: /hz/i,
+    });
 
-    const addKwPt = findPoint(
-      this.lastRawPoints,
-      ['43084', '1027'],
-      [/power\s*internal\s*add|electrical\s*addition|eleffekt\s*tillsats|tillsats.*effekt/i],
-      /kw/i,
-    );
+    const addKwPt = findPoint(this.lastRawPoints, {
+      ids: ['43084'],
+      namePatterns: [/power\s*internal\s*add|electrical\s*addition|eleffekt\s*tillsats|internal\s*add.*power/i],
+      excludePatterns: [/max|set\s*max|fuse|säkring/i],
+      unitFilter: /kw/i,
+      valueCheck: (v) => v >= 0 && v <= 25,
+    });
 
-    const startAddDmPt = findPoint(
-      this.lastRawPoints,
-      ['47206', '47020'],
-      [/start\s*addition|start\s*tillsats/i],
-      /dm|gm/i,
-    );
+    // Start addition DM MUST be negative (e.g. -400..-1000). Ignore 0 (which means Auto DM on S-series).
+    const startAddDmPt = findPoint(this.lastRawPoints, {
+      ids: ['47206'],
+      namePatterns: [/start\s*(of\s*)?addition|start\s*tillsats/i],
+      unitFilter: /dm|gm/i,
+      valueCheck: (v) => v <= -50 && v >= -2000,
+    });
 
-    const diffAddDmPt = findPoint(
-      this.lastRawPoints,
-      ['47209', '47021'],
-      [/diff.*addition|differens\s*tillsats/i],
-      /dm|gm/i,
-    );
+    const diffAddDmPt = findPoint(this.lastRawPoints, {
+      ids: ['47209'],
+      namePatterns: [/diff.*addition|differens\s*tillsats/i],
+      unitFilter: /dm|gm/i,
+      valueCheck: (v) => v > 0 && v <= 1000,
+    });
 
-    const maxAddKwPt = findPoint(
-      this.lastRawPoints,
-      ['47212'],
-      [/max\s*(set\s*)?el.*add|max\s*inställd\s*eleffekt/i],
-      /kw/i,
-    );
+    const maxAddKwPt = findPoint(this.lastRawPoints, {
+      ids: ['47212'],
+      namePatterns: [/max\s*(set\s*)?el.*add|max\s*inställd\s*eleffekt/i],
+      unitFilter: /kw/i,
+      valueCheck: (v) => v > 0 && v <= 25,
+    });
 
-    const addHoursTotalPt = findPoint(
-      this.lastRawPoints,
-      ['43081'],
-      [/time\s*factor|operating\s*time.*add|drifttid.*tillsats/i],
-      /h|tim/i,
-    );
+    const addHoursTotalPt = findPoint(this.lastRawPoints, {
+      ids: ['43081'],
+      namePatterns: [/time\s*factor|operating\s*time.*add|drifttid.*tillsats/i],
+      excludePatterns: [/hot\s*water|varmvatten/i],
+      unitFilter: /h|tim/i,
+    });
 
-    const addHoursHwPt = findPoint(
-      this.lastRawPoints,
-      ['43082'],
-      [/time\s*factor.*hot\s*water|tillsats.*varmvatten/i],
-      /h|tim/i,
-    );
+    const addHoursHwPt = findPoint(this.lastRawPoints, {
+      ids: ['43082'],
+      namePatterns: [/time\s*factor.*hot\s*water|tillsats.*varmvatten/i],
+      unitFilter: /h|tim/i,
+    });
 
-    const hwDemandPt = findPoint(
-      this.lastRawPoints,
-      ['47041', '56'],
-      [/hot\s*water\s*demand|varmvattenkomfort|varmvattenbehov/i],
-    );
+    const hwDemandPt = findPoint(this.lastRawPoints, {
+      ids: ['47041'],
+      namePatterns: [/hot\s*water\s*demand|varmvattenkomfort|varmvattenbehov/i],
+    });
 
-    const curvePt = findPoint(
-      this.lastRawPoints,
-      ['47007', '26'],
-      [/heating\s*curve|värmekurva/i],
-    );
+    const curvePt = findPoint(this.lastRawPoints, {
+      ids: ['47007'],
+      namePatterns: [/heating\s*curve|värmekurva/i],
+      excludePatterns: [/offset|förskjut|custom|egen/i],
+      valueCheck: (v) => v >= 0 && v <= 15,
+    });
 
-    const offsetPt = findPoint(
-      this.lastRawPoints,
-      ['47011', '30'],
-      [/curve\s*offset|offset\s*climate|kurvförskjutning/i],
-    );
+    const offsetPt = findPoint(this.lastRawPoints, {
+      ids: ['47011'],
+      namePatterns: [/curve\s*offset|offset\s*climate|kurvförskjutning/i],
+      valueCheck: (v) => v >= -10 && v <= 10,
+    });
 
     const hwDemandVal =
       hwDemandPt != null && [0, 1, 2, 4].includes(Math.round(hwDemandPt.value))

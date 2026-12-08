@@ -235,16 +235,25 @@ async function buildLiveSnapshot(
   const elpatronHist = elpatronTracker.getSummary();
 
   // Build NIBE settings & elpatron overview
-  const startAddDm =
-    myUplinkData?.startAdditionDm ?? config.nibeStartAdditionDm ?? -700;
+  const validMyUplinkStart =
+    myUplinkData?.startAdditionDm != null && myUplinkData.startAdditionDm <= -50
+      ? myUplinkData.startAdditionDm
+      : null;
+  const validConfigStart =
+    config.nibeStartAdditionDm != null && config.nibeStartAdditionDm <= -50
+      ? config.nibeStartAdditionDm
+      : null;
+  const startAddDm = validMyUplinkStart ?? validConfigStart ?? -700;
   const startAddSource: NibeSettingsOverview['startAdditionSource'] =
-    myUplinkData?.startAdditionDm != null
+    validMyUplinkStart != null
       ? 'myuplink'
-      : config.nibeStartAdditionDm != null
+      : validConfigStart != null
         ? 'config'
         : 'default';
   const marginToAdditionDm =
-    nibe.degreeMinutes != null ? Math.round(nibe.degreeMinutes - startAddDm) : null;
+    nibe.degreeMinutes != null && startAddDm < 0
+      ? Math.max(0, Math.round(nibe.degreeMinutes - startAddDm))
+      : null;
 
   nibe.settings = {
     startAdditionDm: startAddDm,
