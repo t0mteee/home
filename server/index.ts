@@ -485,13 +485,31 @@ app.get('/api/system/status', (_req, res) => {
 });
 
 app.post('/api/system/update', (_req, res) => {
-  if (process.env.HOME_ENERGY_SUPERVISOR === '1') {
+  const statusFile = path.join(config.dataDir, 'deploy-status.json');
+  let hostWatcherFresh = false;
+  try {
+    if (fs.existsSync(statusFile)) {
+      const parsed = JSON.parse(fs.readFileSync(statusFile, 'utf-8')) as {
+        autoDeployActive?: boolean;
+        heartbeatAt?: string;
+      };
+      hostWatcherFresh = Boolean(
+        parsed.autoDeployActive &&
+          parsed.heartbeatAt &&
+          Date.now() - Date.parse(parsed.heartbeatAt) < 20_000,
+      );
+    }
+  } catch {
+    // ignore
+  }
+
+  if (process.env.HOME_ENERGY_SUPERVISOR === '1' || hostWatcherFresh) {
     try {
       fs.mkdirSync(config.dataDir, { recursive: true });
       fs.writeFileSync(path.join(config.dataDir, 'trigger-update'), String(Date.now()), 'utf-8');
       res.json({
         ok: true,
-        message: 'Söker och installerar uppdatering nu — sidan laddas om automatiskt om några sekunder.',
+        message: 'Söker och bygger uppdatering nu — sidan laddas om automatiskt när omstarten är klar.',
       });
       return;
     } catch (err) {
@@ -504,7 +522,7 @@ app.post('/api/system/update', (_req, res) => {
   }
   res.status(400).json({
     ok: false,
-    error: 'Starta servern med "npm run start:auto" (eller scripts/install-autoupdate.sh) en gång så sköts alla uppdateringar & omstarter automatiskt!',
+    error: 'Starta auto-deploy på värddatorn (scripts/docker-autodeploy.sh) så sköts alla uppdateringar automatiskt!',
   });
 });
 
