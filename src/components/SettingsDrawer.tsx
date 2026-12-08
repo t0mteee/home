@@ -2,6 +2,7 @@ import {
   CheckCircle2,
   KeyRound,
   Link2,
+  RefreshCw,
   RotateCcw,
   Save,
   SlidersHorizontal,
@@ -89,6 +90,13 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('general');
   const [serverSettings, setServerSettings] = useState<UiSettingsPayload | null>(null);
+  const [systemStatus, setSystemStatus] = useState<{
+    autoDeployActive: boolean;
+    commit: string;
+    updating: boolean;
+    lastStatus: string;
+  } | null>(null);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const [loadingKeys, setLoadingKeys] = useState(false);
   const [savingKeys, setSavingKeys] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ tone: 'good' | 'warn'; text: string } | null>(
@@ -118,6 +126,13 @@ export function SettingsDrawer({
     if (!open) return;
     setLoadingKeys(true);
     setSaveFeedback(null);
+    setUpdateMsg(null);
+    fetch('/api/system/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((st) => {
+        if (st) setSystemStatus(st);
+      })
+      .catch(() => {});
     fetch('/api/settings')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
       .then((data: UiSettingsPayload) => {
@@ -501,6 +516,60 @@ export function SettingsDrawer({
                       : 'Valfri'}
                 </span>
               </div>
+            </div>
+
+            <div className="drawer-section">
+              <h3>System &amp; auto-uppdatering</h3>
+              <div className="integration-row">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span>
+                    Auto-synk GitHub{' '}
+                    {systemStatus?.commit && systemStatus.commit !== 'okänd'
+                      ? `(${systemStatus.commit})`
+                      : ''}
+                  </span>
+                  {systemStatus?.lastStatus && (
+                    <span className="device-meta">{systemStatus.lastStatus}</span>
+                  )}
+                </div>
+                <span
+                  className={`tone-tag ${systemStatus?.autoDeployActive ? 'good' : 'neutral'}`}
+                >
+                  {systemStatus?.updating
+                    ? 'Uppdaterar…'
+                    : systemStatus?.autoDeployActive
+                      ? 'Aktiv (20s)'
+                      : 'Manuell'}
+                </span>
+              </div>
+
+              {systemStatus?.autoDeployActive && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: '100%', justifyContent: 'center' }}
+                  onClick={async () => {
+                    setUpdateMsg('Söker efter uppdatering…');
+                    try {
+                      const res = await fetch('/api/system/update', { method: 'POST' });
+                      const json = (await res.json()) as { message?: string; error?: string };
+                      setUpdateMsg(json.message || json.error || 'Begäran skickad.');
+                      setTimeout(() => window.location.reload(), 6500);
+                    } catch {
+                      setUpdateMsg('Kunde inte kontakta servern.');
+                    }
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  Sök &amp; installera uppdatering nu
+                </button>
+              )}
+
+              {updateMsg && (
+                <div className="inline-note good">
+                  <span>{updateMsg}</span>
+                </div>
+              )}
             </div>
           </>
         )}

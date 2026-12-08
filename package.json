@@ -9,6 +9,7 @@
     "dev:web": "vite",
     "build": "tsc -b && vite build",
     "start": "NODE_ENV=production tsx server/index.ts",
+    "start:auto": "node scripts/auto-deploy.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },

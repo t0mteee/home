@@ -447,6 +447,66 @@ app.post('/api/settings', async (req, res) => {
   }
 });
 
+// System auto-deploy status & 1-click update trigger
+app.get('/api/system/status', (_req, res) => {
+  const statusFile = path.join(config.dataDir, 'deploy-status.json');
+  try {
+    if (fs.existsSync(statusFile)) {
+      const parsed = JSON.parse(fs.readFileSync(statusFile, 'utf-8')) as {
+        autoDeployActive?: boolean;
+        commit?: string;
+        updating?: boolean;
+        lastStatus?: string;
+        lastUpdatedAt?: string | null;
+        heartbeatAt?: string;
+      };
+      const fresh =
+        parsed.heartbeatAt && Date.now() - Date.parse(parsed.heartbeatAt) < 15_000;
+      res.json({
+        autoDeployActive: Boolean(parsed.autoDeployActive && fresh),
+        commit: parsed.commit ?? 'okänd',
+        updating: Boolean(parsed.updating && fresh),
+        lastStatus: parsed.lastStatus ?? '',
+        lastUpdatedAt: parsed.lastUpdatedAt ?? null,
+      });
+      return;
+    }
+  } catch {
+    // ignore
+  }
+  res.json({
+    autoDeployActive: process.env.HOME_ENERGY_SUPERVISOR === '1',
+    commit: 'okänd',
+    updating: false,
+    lastStatus: 'Kör utan auto-uppdatering (starta med npm run start:auto för automatisk synk).',
+    lastUpdatedAt: null,
+  });
+});
+
+app.post('/api/system/update', (_req, res) => {
+  if (process.env.HOME_ENERGY_SUPERVISOR === '1') {
+    try {
+      fs.mkdirSync(config.dataDir, { recursive: true });
+      fs.writeFileSync(path.join(config.dataDir, 'trigger-update'), String(Date.now()), 'utf-8');
+      res.json({
+        ok: true,
+        message: 'Söker och installerar uppdatering nu — sidan laddas om automatiskt om några sekunder.',
+      });
+      return;
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Kunde inte starta uppdatering.',
+      });
+      return;
+    }
+  }
+  res.status(400).json({
+    ok: false,
+    error: 'Starta servern med "npm run start:auto" (eller scripts/install-autoupdate.sh) en gång så sköts alla uppdateringar & omstarter automatiskt!',
+  });
+});
+
 app.get('/api/debug/devices', async (_req, res) => {
   if (!dataApiClient.isAuthenticated()) {
     res.json({ authenticated: false, devices: [] });
