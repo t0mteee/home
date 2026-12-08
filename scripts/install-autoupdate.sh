@@ -57,10 +57,18 @@ if [ "$OS_NAME" = "Darwin" ]; then
 </plist>
 EOF
 
-  launchctl load -w "$PLIST_FILE"
-  sleep 3
+  launchctl load -w "$PLIST_FILE" 2>/dev/null || true
+  sleep 2
+
+  # Over SSH on macOS, launchctl may not attach to the GUI session; ensure it is running now
+  if ! pgrep -f "scripts/auto-deploy.mjs" >/dev/null 2>&1; then
+    echo "launchctl startade inte över SSH — startar auto-deploy direkt i bakgrunden (nohup)..."
+    (cd "$APP_DIR" && PATH="$BIN_PATH" NODE_ENV=production nohup "$NODE_BIN" "$APP_DIR/scripts/auto-deploy.mjs" >> "$LOG_FILE" 2>&1 </dev/null &)
+    sleep 3
+  fi
+
   echo ""
-  echo "Klart (macOS LaunchAgent)! Hem Energipanel kör nu med automatisk GitHub-uppdatering (var 20:e sek)."
+  echo "Klart (macOS)! Hem Energipanel kör nu med automatisk GitHub-uppdatering (var 20:e sek)."
   echo "Loggfil: $LOG_FILE"
   echo "--- Senaste loggrader ---"
   tail -n 15 "$LOG_FILE" 2>/dev/null || true
