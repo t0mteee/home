@@ -16,6 +16,7 @@ import { MyUplinkClient } from './myUplink.js';
 import { NibeAutopilotManager } from './nibeAutopilot.js';
 import { NibeElpatronTracker } from './nibeHistory.js';
 import { readNibeModbus, writeNibeControl } from './nibeModbus.js';
+import { fetchSmhiWeather } from './smhiWeather.js';
 import { calibrateTodayForecast, fetchSolarForecast } from './solarForecast.js';
 import { buildEnergyStrategy } from './strategyEngine.js';
 import { TibberDataApiClient } from './tibberDataApi.js';
@@ -123,33 +124,50 @@ async function buildLiveSnapshot(
   }
 
   const modbusCfg = getModbusConfig();
-  const [modbusNibe, myUplinkData, rawSolarForecast, gridRewards, growattLocal, homeConnect, calendar] =
-    await Promise.all([
-      modbusCfg ? readNibeModbus(modbusCfg, forceRefresh) : Promise.resolve(null),
-      myUplinkClient.isAuthenticated()
-        ? myUplinkClient.getTelemetry(forceRefresh).catch((err) => {
-            warnings.push(
-              `myUplink: ${err instanceof Error ? err.message : 'Kunde inte hämta data'}`,
-            );
-            return null;
-          })
-        : Promise.resolve(null),
-      fetchSolarForecast(
-        {
-          lat: solarOverrides.lat ?? config.solarLat,
-          lon: solarOverrides.lon ?? config.solarLon,
-          locationLabel: config.solarLocationLabel,
-          kwp: solarOverrides.kwp ?? config.solarKwp,
-          tilt: solarOverrides.tilt ?? config.solarTilt,
-          azimuth: solarOverrides.azimuth ?? config.solarAzimuth,
-        },
-        forceRefresh,
-      ),
-      gridRewardsClient.refresh(forceRefresh),
-      fetchGrowattLocal(config.growattGrottUrl, config.dataDir, forceRefresh),
-      homeConnectClient.getOverview(gqlData?.currentPrice?.total ?? null, forceRefresh),
-      fetchFamilyCalendar(config.calendarIcsUrl, forceRefresh),
-    ]);
+  const [
+    modbusNibe,
+    myUplinkData,
+    rawSolarForecast,
+    gridRewards,
+    growattLocal,
+    homeConnect,
+    calendar,
+    weather,
+  ] = await Promise.all([
+    modbusCfg ? readNibeModbus(modbusCfg, forceRefresh) : Promise.resolve(null),
+    myUplinkClient.isAuthenticated()
+      ? myUplinkClient.getTelemetry(forceRefresh).catch((err) => {
+          warnings.push(
+            `myUplink: ${err instanceof Error ? err.message : 'Kunde inte hämta data'}`,
+          );
+          return null;
+        })
+      : Promise.resolve(null),
+    fetchSolarForecast(
+      {
+        lat: solarOverrides.lat ?? config.solarLat,
+        lon: solarOverrides.lon ?? config.solarLon,
+        locationLabel: config.solarLocationLabel,
+        kwp: solarOverrides.kwp ?? config.solarKwp,
+        tilt: solarOverrides.tilt ?? config.solarTilt,
+        azimuth: solarOverrides.azimuth ?? config.solarAzimuth,
+      },
+      forceRefresh,
+    ),
+    gridRewardsClient.refresh(forceRefresh),
+    fetchGrowattLocal(config.growattGrottUrl, config.dataDir, forceRefresh),
+    homeConnectClient.getOverview(gqlData?.currentPrice?.total ?? null, forceRefresh),
+    fetchFamilyCalendar(config.calendarIcsUrl, forceRefresh),
+    fetchSmhiWeather(
+      {
+        lat: solarOverrides.lat ?? config.solarLat,
+        lon: solarOverrides.lon ?? config.solarLon,
+        locationLabel: config.solarLocationLabel,
+        dataDir: config.dataDir,
+      },
+      forceRefresh,
+    ),
+  ]);
 
   const actualSolarTodayKwh =
     growattLocal.energyTodayKwh ??
@@ -569,6 +587,7 @@ async function buildLiveSnapshot(
     growattLocal,
     homeConnect,
     calendar,
+    weather,
     devices: mergedDevices,
   };
 }

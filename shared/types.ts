@@ -438,6 +438,61 @@ export interface CalendarOverview {
   error?: string;
 }
 
+export interface SmhiWeatherSlot {
+  hour: 8 | 14 | 20;
+  label: '08:00' | '14:00' | '20:00';
+  time: string | null;
+  tempC: number | null;
+  windMs: number | null;
+  gustMs: number | null;
+  windDirDeg: number | null;
+  precipMm: number | null;
+  precipProbPct: number | null;
+  symbolCode: number | null;
+  symbolText: string;
+  isPast: boolean;
+  isNext: boolean;
+}
+
+export interface SmhiWeatherDay {
+  date: string; // YYYY-MM-DD (Europe/Stockholm)
+  label: 'Idag' | 'Imorgon';
+  weekdayLabel: string; // e.g. "tis 8 dec"
+  minTempC: number | null;
+  maxTempC: number | null;
+  totalPrecipMm: number;
+  maxWindMs: number | null;
+  symbolCode: number | null;
+  symbolText: string;
+  slots: SmhiWeatherSlot[]; // 08:00, 14:00, 20:00
+}
+
+export interface SmhiWeatherCurrent {
+  time: string;
+  tempC: number | null;
+  windMs: number | null;
+  gustMs: number | null;
+  windDirDeg: number | null;
+  humidityPct: number | null;
+  precipMm: number | null;
+  precipProbPct: number | null;
+  symbolCode: number | null;
+  symbolText: string;
+}
+
+export interface SmhiWeatherOverview {
+  source: 'smhi_snow1g' | 'demo';
+  connected: boolean;
+  locationLabel: string;
+  lat: number;
+  lon: number;
+  current: SmhiWeatherCurrent | null;
+  today: SmhiWeatherDay | null;
+  tomorrow: SmhiWeatherDay | null;
+  fetchedAt: string | null;
+  error?: string;
+}
+
 export interface IntegrationStatus {
   mode: 'live' | 'demo';
   tibberGraphqlConfigured: boolean;
@@ -501,6 +556,7 @@ export interface DashboardSnapshot {
   growattLocal?: GrowattLocalStatus;
   homeConnect?: HomeConnectOverview;
   calendar?: CalendarOverview;
+  weather?: SmhiWeatherOverview;
   devices: ConnectedDevice[];
 }
 

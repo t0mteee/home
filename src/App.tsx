@@ -26,6 +26,7 @@ import { NibeCard } from './components/NibeCard';
 import { PriceConsumptionChart } from './components/PriceConsumptionChart';
 import { SettingsDrawer, type SolarSettings } from './components/SettingsDrawer';
 import { SolarCard } from './components/SolarCard';
+import { WeatherCard } from './components/WeatherCard';
 import {
   aggregatePricesToHourly,
   findCheapestWindow,
@@ -500,6 +501,8 @@ export default function App() {
             onOpenSettings={() => setSettingsOpen(true)}
           />
         );
+      case 'weather':
+        return <WeatherCard weather={snapshot.weather} />;
       case 'appliances':
         return (
           <AppliancesCard
