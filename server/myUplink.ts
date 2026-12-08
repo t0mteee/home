@@ -316,9 +316,13 @@ export class MyUplinkClient {
         const pts = (await pointsResp.json()) as MyUplinkPoint[];
         if (Array.isArray(pts)) {
           for (const pt of pts) {
+            // NIBE myUplink injects invisible Unicode soft hyphens (\u00AD) like "Temp\u00ADeratur: Trådlös"
+            const cleanName = (pt.parameterName ?? '').replace(/[\u00AD\u200B-\u200D\uFEFF]/g, '');
+            const cleanCat = (pt.category || dev.product?.name || '').replace(/[\u00AD\u200B-\u200D\uFEFF]/g, '');
             allPoints.push({
               ...pt,
-              category: pt.category || dev.product?.name || undefined,
+              parameterName: cleanName,
+              category: cleanCat || undefined,
             });
           }
         }
@@ -353,20 +357,37 @@ export class MyUplinkClient {
     const sensorMap = new Map<string, NibeRoomSensor>();
     for (const p of this.lastRawPoints) {
       if (!Number.isFinite(p.value)) continue;
+      const pid = String(p.parameterId);
       const pname = p.parameterName ?? '';
       const unit = p.parameterUnit ?? '';
+
       const tempMatch = pname.match(/^Temperatur:\s*(.+)$/i) || pname.match(/^Temperature:\s*(.+)$/i);
-      if (tempMatch && /°c/i.test(unit) && p.value >= 5 && p.value <= 35) {
-        const room = tempMatch[1].trim();
+      if (
+        (tempMatch || pid === '50660' || pid === '50662') &&
+        /°c/i.test(unit) &&
+        p.value >= 5 &&
+        p.value <= 35
+      ) {
+        const room = tempMatch
+          ? tempMatch[1].trim()
+          : pid === '50660'
+            ? 'Entré'
+            : 'Trådlös';
         if (!/klimat|system|ute|outdoor/i.test(room)) {
           const cur = sensorMap.get(room) ?? { name: room, tempC: null, humidityPct: null };
           cur.tempC = Number(p.value.toFixed(1));
           sensorMap.set(room, cur);
         }
       }
+
       const humMatch = pname.match(/^Luftfuktighet:\s*(.+)$/i) || pname.match(/^Humidity:\s*(.+)$/i);
-      if (humMatch && /%|rh/i.test(unit) && p.value >= 5 && p.value <= 100) {
-        const room = humMatch[1].trim();
+      if (
+        (humMatch || pid === '50827') &&
+        /%|rh/i.test(unit) &&
+        p.value >= 5 &&
+        p.value <= 100
+      ) {
+        const room = humMatch ? humMatch[1].trim() : 'Trådlös';
         if (!/klimat|system/i.test(room)) {
           const cur = sensorMap.get(room) ?? { name: room, tempC: null, humidityPct: null };
           cur.humidityPct = Math.round(p.value);
