@@ -117,7 +117,7 @@ export function AppliancesCard({
   const recentRuns = homeConnect?.recentRuns ?? [];
 
   return (
-    <section className="panel" aria-label="Siemens vitvaror">
+    <section id="appliances-panel" className="panel" aria-label="Siemens vitvaror">
       <div className="panel-header">
         <span className="panel-title">
           <Utensils size={14} />

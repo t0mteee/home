@@ -387,6 +387,7 @@ export default function App() {
           nibe={snapshot.nibe}
           inverters={inverters}
           chargers={chargers}
+          homeConnect={snapshot.homeConnect}
         />
 
         <EnergyStrategyCard

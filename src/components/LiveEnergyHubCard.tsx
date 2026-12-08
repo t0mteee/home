@@ -1,7 +1,9 @@
-import { Car, Flame, Home, Sun, UtilityPole } from 'lucide-react';
+import { Car, Coffee, Droplets, Flame, Home, Sun, Utensils, UtilityPole, Waves, Wind } from 'lucide-react';
 import type {
   ConnectedDevice,
   ConsumptionPoint,
+  HomeConnectAppliance,
+  HomeConnectOverview,
   LiveMeasurement,
   NibeTelemetry,
   PowerSample,
@@ -18,6 +20,59 @@ interface LiveEnergyHubCardProps {
   nibe: NibeTelemetry;
   inverters: ConnectedDevice[];
   chargers: ConnectedDevice[];
+  homeConnect?: HomeConnectOverview;
+}
+
+function shortApplianceLabel(app: HomeConnectAppliance): string {
+  switch (app.type) {
+    case 'Dishwasher':
+      return 'Disk';
+    case 'Washer':
+      return 'Tvätt';
+    case 'Dryer':
+      return 'Tork';
+    case 'WasherDryer':
+      return 'Tvätt/Tork';
+    case 'Oven':
+      return 'Ugn';
+    case 'Hob':
+      return 'Spis';
+    case 'Hood':
+      return 'Fläkt';
+    case 'CoffeeMaker':
+      return 'Kaffe';
+    default:
+      return app.typeLabel;
+  }
+}
+
+function MiniApplianceIcon({ type }: { type: string }) {
+  switch (type) {
+    case 'Dishwasher':
+      return <Droplets size={11} />;
+    case 'Washer':
+    case 'WasherDryer':
+      return <Waves size={11} />;
+    case 'Dryer':
+    case 'Hood':
+      return <Wind size={11} />;
+    case 'Oven':
+    case 'Hob':
+      return <Flame size={11} />;
+    case 'CoffeeMaker':
+      return <Coffee size={11} />;
+    default:
+      return <Utensils size={11} />;
+  }
+}
+
+function formatMiniRem(seconds: number | null): string | null {
+  if (seconds == null || seconds <= 0) return null;
+  const totalMin = Math.ceil(seconds / 60);
+  if (totalMin < 60) return `${totalMin}m`;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return m > 0 ? `${h}h${m}m` : `${h}h`;
 }
 
 function getPhaseTone(amps: number | null, fuse: number): 'good' | 'warn' | 'alert' {
@@ -46,7 +101,11 @@ export function LiveEnergyHubCard({
   nibe,
   inverters,
   chargers,
+  homeConnect,
 }: LiveEnergyHubCardProps) {
+  const appliances = homeConnect?.connected ? homeConnect.appliances : [];
+  const hasAppliances = appliances.length > 0;
+  const anyApplianceActive = appliances.some((a) => a.isActive);
   const gridImportW = Math.max(0, latest?.power ?? 0);
   const gridExportW = Math.max(0, latest?.powerProduction ?? 0);
   const isExporting = gridExportW > 10 && gridImportW <= 10;
@@ -203,94 +262,152 @@ export function LiveEnergyHubCard({
       </div>
 
       {/* Animated Energy Flow */}
-      <div className="flow-canvas flow-canvas-compact">
-        <svg viewBox="0 0 520 205" className="flow-svg" aria-hidden="true">
-          <path d="M 110 48 C 185 48, 200 102, 260 102" className="flow-rail" />
-          <path d="M 410 48 C 335 48, 320 102, 260 102" className="flow-rail" />
-          <path d="M 260 102 C 200 102, 185 156, 110 156" className="flow-rail" />
-          <path d="M 260 102 C 320 102, 335 156, 410 156" className="flow-rail" />
+      <div className={`flow-canvas ${hasAppliances ? 'has-appliances' : 'flow-canvas-compact'}`}>
+        <div className={hasAppliances ? 'flow-stage' : undefined} style={!hasAppliances ? { position: 'relative', height: '100%', width: '100%' } : undefined}>
+          <svg viewBox="0 0 520 205" className="flow-svg" aria-hidden="true">
+            <path d="M 110 48 C 185 48, 200 102, 260 102" className="flow-rail" />
+            <path d="M 410 48 C 335 48, 320 102, 260 102" className="flow-rail" />
+            <path d="M 260 102 C 200 102, 185 156, 110 156" className="flow-rail" />
+            <path d="M 260 102 C 320 102, 335 156, 410 156" className="flow-rail" />
+            {hasAppliances && <path d="M 260 132 L 260 205" className="flow-rail" />}
 
-          {solarActive && (
-            <path d="M 110 48 C 185 48, 200 102, 260 102" className="flow-active tone-solar" />
-          )}
-          {gridActive && (
-            <path
-              d={
-                isExporting
-                  ? 'M 260 102 C 320 102, 335 48, 410 48'
-                  : 'M 410 48 C 335 48, 320 102, 260 102'
-              }
-              className={`flow-active ${isExporting ? 'tone-good' : 'tone-grid'}`}
-            />
-          )}
-          {nibeActive && (
-            <path
-              d="M 260 102 C 200 102, 185 156, 110 156"
-              className={`flow-active ${
-                (nibe.electricalAdditionKw ?? 0) > 0.05 ? 'tone-alert' : 'tone-accent'
+            {solarActive && (
+              <path d="M 110 48 C 185 48, 200 102, 260 102" className="flow-active tone-solar" />
+            )}
+            {gridActive && (
+              <path
+                d={
+                  isExporting
+                    ? 'M 260 102 C 320 102, 335 48, 410 48'
+                    : 'M 410 48 C 335 48, 320 102, 260 102'
+                }
+                className={`flow-active ${isExporting ? 'tone-good' : 'tone-grid'}`}
+              />
+            )}
+            {nibeActive && (
+              <path
+                d="M 260 102 C 200 102, 185 156, 110 156"
+                className={`flow-active ${
+                  (nibe.electricalAdditionKw ?? 0) > 0.05 ? 'tone-alert' : 'tone-accent'
+                }`}
+              />
+            )}
+            {evActive && (
+              <path d="M 260 102 C 320 102, 335 156, 410 156" className="flow-active tone-good" />
+            )}
+            {hasAppliances && anyApplianceActive && (
+              <path d="M 260 132 L 260 205" className="flow-active tone-good" />
+            )}
+          </svg>
+
+          <div className={`flow-node pos-tl ${solarActive ? 'is-active' : ''}`}>
+            <div className="flow-node-icon solar">
+              <Sun size={15} />
+            </div>
+            <div className="flow-node-body">
+              <span className="flow-node-label">{solarIsEstimated ? 'Solceller (ca)' : 'Solceller'}</span>
+              <strong className="flow-node-val mono">
+                {solarIsEstimated ? `~${fmtW(solarW)}` : fmtW(solarW)}
+              </strong>
+            </div>
+          </div>
+
+          <div className={`flow-node pos-tr ${gridActive ? 'is-active' : ''}`}>
+            <div className={`flow-node-icon ${isExporting ? 'good' : 'grid'}`}>
+              <UtilityPole size={15} />
+            </div>
+            <div className="flow-node-body">
+              <span className="flow-node-label">{isExporting ? 'Säljer till nät' : 'Köper elnät'}</span>
+              <strong className={`flow-node-val mono ${isExporting ? 'good' : ''}`}>
+                {fmtW(isExporting ? gridExportW : gridImportW)}
+              </strong>
+            </div>
+          </div>
+
+          <div className="flow-hub">
+            <Home size={16} color="var(--accent)" />
+            <span className="flow-hub-label">{solarIsEstimated ? 'Hemmet (ca)' : 'Hemmet'}</span>
+            <strong className="flow-hub-val mono">
+              {solarIsEstimated ? `~${fmtW(houseTotalW)}` : fmtW(houseTotalW)}
+            </strong>
+          </div>
+
+          <div className={`flow-node pos-bl ${nibeActive ? 'is-active' : ''}`}>
+            <div
+              className={`flow-node-icon ${
+                (nibe.electricalAdditionKw ?? 0) > 0.05 ? 'alert' : 'nibe'
               }`}
-            />
-          )}
-          {evActive && (
-            <path d="M 260 102 C 320 102, 335 156, 410 156" className="flow-active tone-good" />
-          )}
-        </svg>
-
-        <div className={`flow-node pos-tl ${solarActive ? 'is-active' : ''}`}>
-          <div className="flow-node-icon solar">
-            <Sun size={15} />
+            >
+              <Flame size={15} />
+            </div>
+            <div className="flow-node-body">
+              <span className="flow-node-label">NIBE S735-4 (ca)</span>
+              <strong className="flow-node-val mono">{nibe.connected ? fmtW(nibeEstW) : '—'}</strong>
+            </div>
           </div>
-          <div className="flow-node-body">
-            <span className="flow-node-label">{solarIsEstimated ? 'Solceller (ca)' : 'Solceller'}</span>
-            <strong className="flow-node-val mono">
-              {solarIsEstimated ? `~${fmtW(solarW)}` : fmtW(solarW)}
-            </strong>
+
+          <div className={`flow-node pos-br ${evActive ? 'is-active' : ''}`}>
+            <div className={`flow-node-icon ${evActive ? 'good' : 'muted'}`}>
+              <Car size={15} />
+            </div>
+            <div className="flow-node-body">
+              <span className="flow-node-label">Elbil / Zaptec</span>
+              <strong className="flow-node-val mono">{evActive ? fmtW(evW) : 'Viloläge'}</strong>
+            </div>
           </div>
         </div>
 
-        <div className={`flow-node pos-tr ${gridActive ? 'is-active' : ''}`}>
-          <div className={`flow-node-icon ${isExporting ? 'good' : 'grid'}`}>
-            <UtilityPole size={15} />
-          </div>
-          <div className="flow-node-body">
-            <span className="flow-node-label">{isExporting ? 'Säljer till nät' : 'Köper elnät'}</span>
-            <strong className={`flow-node-val mono ${isExporting ? 'good' : ''}`}>
-              {fmtW(isExporting ? gridExportW : gridImportW)}
-            </strong>
-          </div>
-        </div>
+        {hasAppliances && (
+          <div className="flow-appliances-dock" aria-label="Siemens vitvaror i flödet">
+            {appliances.map((app) => {
+              const rem = app.isActive ? formatMiniRem(app.remainingSeconds) : null;
+              const isPaused = app.operationState === 'Pausad' || app.operationState === 'Fördröjd start';
+              const isFinished = app.operationState === 'Klar';
+              const cls = [
+                'flow-app-chip',
+                app.isActive && !isPaused ? 'is-active' : '',
+                isPaused ? 'is-paused' : '',
+                isFinished ? 'is-finished' : '',
+                !app.connected ? 'is-offline' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
 
-        <div className="flow-hub">
-          <Home size={16} color="var(--accent)" />
-          <span className="flow-hub-label">{solarIsEstimated ? 'Hemmet (ca)' : 'Hemmet'}</span>
-          <strong className="flow-hub-val mono">
-            {solarIsEstimated ? `~${fmtW(houseTotalW)}` : fmtW(houseTotalW)}
-          </strong>
-        </div>
+              const tooltip = [
+                app.name,
+                app.operationState,
+                app.activeProgram,
+                rem ? `${rem} kvar` : null,
+                app.energyTodayKwh > 0 ? `Idag ~${formatKwh(app.energyTodayKwh, 2)}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ');
 
-        <div className={`flow-node pos-bl ${nibeActive ? 'is-active' : ''}`}>
-          <div
-            className={`flow-node-icon ${
-              (nibe.electricalAdditionKw ?? 0) > 0.05 ? 'alert' : 'nibe'
-            }`}
-          >
-            <Flame size={15} />
+              return (
+                <button
+                  key={app.haId}
+                  type="button"
+                  className={cls}
+                  title={tooltip}
+                  onClick={() => {
+                    document
+                      .getElementById('appliances-panel')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                >
+                  <MiniApplianceIcon type={app.type} />
+                  <span>{shortApplianceLabel(app)}</span>
+                  {app.isActive && (
+                    <span className="flow-app-chip-meta">
+                      {rem ?? (isPaused ? 'Paus' : 'På')}
+                    </span>
+                  )}
+                  {isFinished && <span className="flow-app-chip-meta">Klar</span>}
+                </button>
+              );
+            })}
           </div>
-          <div className="flow-node-body">
-            <span className="flow-node-label">NIBE S735-4 (ca)</span>
-            <strong className="flow-node-val mono">{nibe.connected ? fmtW(nibeEstW) : '—'}</strong>
-          </div>
-        </div>
-
-        <div className={`flow-node pos-br ${evActive ? 'is-active' : ''}`}>
-          <div className={`flow-node-icon ${evActive ? 'good' : 'muted'}`}>
-            <Car size={15} />
-          </div>
-          <div className="flow-node-body">
-            <span className="flow-node-label">Elbil / Zaptec</span>
-            <strong className="flow-node-val mono">{evActive ? fmtW(evW) : 'Viloläge'}</strong>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Compact live net-power sparkline + 3-phase bars */}

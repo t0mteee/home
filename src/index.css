@@ -1994,6 +1994,88 @@ select {
   height: 204px;
 }
 
+.flow-canvas.has-appliances {
+  height: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-stage {
+  position: relative;
+  height: 196px;
+  width: 100%;
+}
+
+.flow-appliances-dock {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 12px 10px;
+  z-index: 2;
+}
+
+.flow-app-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  opacity: 0.72;
+  transition:
+    opacity var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.flow-app-chip:hover {
+  opacity: 1;
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.flow-app-chip.is-active {
+  opacity: 1;
+  color: var(--tone-good);
+  background: var(--tone-good-soft);
+  border-color: var(--tone-good);
+}
+
+.flow-app-chip.is-paused {
+  opacity: 1;
+  color: var(--tone-warn);
+  background: var(--tone-warn-soft);
+  border-color: var(--tone-warn);
+}
+
+.flow-app-chip.is-finished {
+  opacity: 0.92;
+  color: var(--ink-secondary);
+  border-color: var(--border-strong);
+}
+
+.flow-app-chip.is-offline {
+  opacity: 0.42;
+}
+
+.flow-app-chip-meta {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  margin-left: 1px;
+}
+
 .sparkline-compact {
   height: 44px;
 }
