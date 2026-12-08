@@ -10,6 +10,7 @@ import type {
 import { getSanitizedConfigForUi, loadConfig, saveConfigOverrides } from './config.js';
 import { getDemoSnapshot, nextDemoLiveMeasurement } from './demoData.js';
 import { fetchGrowattLocal, getGrowattDebug, ingestGrottPush } from './growattLocal.js';
+import { HomeConnectClient } from './homeConnect.js';
 import { MyUplinkClient } from './myUplink.js';
 import { NibeAutopilotManager } from './nibeAutopilot.js';
 import { NibeElpatronTracker } from './nibeHistory.js';
@@ -26,6 +27,7 @@ const app = express();
 const pulseManager = new TibberPulseManager(config.dataDir);
 const dataApiClient = new TibberDataApiClient(config);
 const myUplinkClient = new MyUplinkClient(config);
+const homeConnectClient = new HomeConnectClient(config);
 const gridRewardsClient = new TibberGridRewardsClient(config);
 const elpatronTracker = new NibeElpatronTracker(config.dataDir);
 const autopilotManager = new NibeAutopilotManager(config.dataDir);
@@ -120,28 +122,32 @@ async function buildLiveSnapshot(
   }
 
   const modbusCfg = getModbusConfig();
-  const [modbusNibe, myUplinkData, rawSolarForecast, gridRewards, growattLocal] = await Promise.all([
-    modbusCfg ? readNibeModbus(modbusCfg, forceRefresh) : Promise.resolve(null),
-    myUplinkClient.isAuthenticated()
-      ? myUplinkClient.getTelemetry(forceRefresh).catch((err) => {
-          warnings.push(`myUplink: ${err instanceof Error ? err.message : 'Kunde inte hämta data'}`);
-          return null;
-        })
-      : Promise.resolve(null),
-    fetchSolarForecast(
-      {
-        lat: solarOverrides.lat ?? config.solarLat,
-        lon: solarOverrides.lon ?? config.solarLon,
-        locationLabel: config.solarLocationLabel,
-        kwp: solarOverrides.kwp ?? config.solarKwp,
-        tilt: solarOverrides.tilt ?? config.solarTilt,
-        azimuth: solarOverrides.azimuth ?? config.solarAzimuth,
-      },
-      forceRefresh,
-    ),
-    gridRewardsClient.refresh(forceRefresh),
-    fetchGrowattLocal(config.growattGrottUrl, config.dataDir, forceRefresh),
-  ]);
+  const [modbusNibe, myUplinkData, rawSolarForecast, gridRewards, growattLocal, homeConnect] =
+    await Promise.all([
+      modbusCfg ? readNibeModbus(modbusCfg, forceRefresh) : Promise.resolve(null),
+      myUplinkClient.isAuthenticated()
+        ? myUplinkClient.getTelemetry(forceRefresh).catch((err) => {
+            warnings.push(
+              `myUplink: ${err instanceof Error ? err.message : 'Kunde inte hämta data'}`,
+            );
+            return null;
+          })
+        : Promise.resolve(null),
+      fetchSolarForecast(
+        {
+          lat: solarOverrides.lat ?? config.solarLat,
+          lon: solarOverrides.lon ?? config.solarLon,
+          locationLabel: config.solarLocationLabel,
+          kwp: solarOverrides.kwp ?? config.solarKwp,
+          tilt: solarOverrides.tilt ?? config.solarTilt,
+          azimuth: solarOverrides.azimuth ?? config.solarAzimuth,
+        },
+        forceRefresh,
+      ),
+      gridRewardsClient.refresh(forceRefresh),
+      fetchGrowattLocal(config.growattGrottUrl, config.dataDir, forceRefresh),
+      homeConnectClient.getOverview(gqlData?.currentPrice?.total ?? null, forceRefresh),
+    ]);
 
   const actualSolarTodayKwh =
     growattLocal.energyTodayKwh ??
@@ -522,6 +528,8 @@ async function buildLiveSnapshot(
       myUplinkConnected,
       growattLocalConfigured: Boolean(config.growattGrottUrl),
       growattLocalConnected: growattLocal.connected,
+      homeConnectConfigured: homeConnectClient.isConfigured(),
+      homeConnectConnected: homeConnectClient.isAuthenticated() && homeConnect.connected,
       warnings,
     },
     prices: {
@@ -553,6 +561,7 @@ async function buildLiveSnapshot(
       elpatronHist.elpatronMinutesToday,
     ),
     growattLocal,
+    homeConnect,
     devices: mergedDevices,
   };
 }
@@ -576,6 +585,8 @@ app.get('/api/health', (_req, res) => {
     myUplinkConfigured: myUplinkClient.isConfigured(),
     myUplinkAuthenticated: myUplinkClient.isAuthenticated(),
     growattLocalConfigured: Boolean(config.growattGrottUrl),
+    homeConnectConfigured: homeConnectClient.isConfigured(),
+    homeConnectAuthenticated: homeConnectClient.isAuthenticated(),
     autopilotEnabled: autopilotManager.getStatus().config.enabled,
   });
 });
@@ -736,6 +747,19 @@ app.get('/api/debug/growatt', (_req, res) => {
   res.json(getGrowattDebug(config.dataDir));
 });
 
+app.get('/api/debug/homeconnect', async (_req, res) => {
+  if (!homeConnectClient.isAuthenticated()) {
+    res.json(homeConnectClient.getRawDebug());
+    return;
+  }
+  try {
+    await homeConnectClient.getOverview(null, false);
+    res.json(homeConnectClient.getRawDebug());
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Fel vid hämtning' });
+  }
+});
+
 app.get('/api/overview', async (req, res) => {
   const forceRefresh = req.query.refresh === '1';
   const requestedDemo = req.query.demo === '1';
@@ -753,6 +777,8 @@ app.get('/api/overview', async (req, res) => {
     snap.status.myUplinkConfigured = myUplinkClient.isConfigured();
     snap.status.myUplinkConnected = myUplinkClient.isAuthenticated();
     snap.status.growattLocalConfigured = Boolean(config.growattGrottUrl);
+    snap.status.homeConnectConfigured = homeConnectClient.isConfigured();
+    snap.status.homeConnectConnected = homeConnectClient.isAuthenticated();
     res.json(snap);
     return;
   }
@@ -1056,6 +1082,52 @@ app.get('/api/auth/myuplink/callback', async (req, res) => {
 
 app.post('/api/auth/myuplink/disconnect', (_req, res) => {
   myUplinkClient.disconnect();
+  res.json({ ok: true });
+});
+
+// --- Siemens / BSH Home Connect OAuth2 Routes ---
+
+app.get('/api/auth/homeconnect/login', (req, res) => {
+  try {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const url = homeConnectClient.createAuthorizeUrl(origin);
+    res.redirect(url);
+  } catch (err) {
+    res
+      .status(400)
+      .send(
+        err instanceof Error
+          ? err.message
+          : 'Siemens Home Connect OAuth2 är inte konfigurerat i Inställningar.',
+      );
+  }
+});
+
+app.get('/api/auth/homeconnect/callback', async (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const error = typeof req.query.error === 'string' ? req.query.error : '';
+
+  if (error) {
+    res.redirect(`/?homeconnect=error&reason=${encodeURIComponent(error)}`);
+    return;
+  }
+  if (!code || !state) {
+    res.redirect('/?homeconnect=error&reason=missing_code');
+    return;
+  }
+
+  try {
+    await homeConnectClient.handleCallback(code, state);
+    res.redirect('/?homeconnect=connected');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'callback_failed';
+    res.redirect(`/?homeconnect=error&reason=${encodeURIComponent(msg)}`);
+  }
+});
+
+app.post('/api/auth/homeconnect/disconnect', (_req, res) => {
+  homeConnectClient.disconnect();
   res.json({ ok: true });
 });
 

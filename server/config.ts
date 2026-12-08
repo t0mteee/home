@@ -27,6 +27,9 @@ export interface AppConfig {
   myUplinkClientId: string;
   myUplinkClientSecret: string;
   myUplinkRedirectUri: string;
+  homeConnectClientId: string;
+  homeConnectClientSecret: string;
+  homeConnectRedirectUri: string;
   growattGrottUrl: string;
   solarLat: number;
   solarLon: number;
@@ -142,7 +145,22 @@ export function loadConfig(): AppConfig {
     myUplinkRedirectUri: pickStr(
       saved.myUplinkRedirectUri,
       (
-        process.env.MYUPLINK_REDIRECT_URI ?? 'http://192.168.1.29:3050/api/auth/myuplink/callback'
+        process.env.MYUPLINK_REDIRECT_URI ?? 'http://192.168.1.100:3050/api/auth/myuplink/callback'
+      ).trim(),
+    ),
+    homeConnectClientId: pickStr(
+      saved.homeConnectClientId,
+      (process.env.HOME_CONNECT_CLIENT_ID ?? '').trim(),
+    ),
+    homeConnectClientSecret: pickStr(
+      saved.homeConnectClientSecret,
+      cleanSecretInput(process.env.HOME_CONNECT_CLIENT_SECRET ?? ''),
+    ),
+    homeConnectRedirectUri: pickStr(
+      saved.homeConnectRedirectUri,
+      (
+        process.env.HOME_CONNECT_REDIRECT_URI ??
+        'http://192.168.1.100:3050/api/auth/homeconnect/callback'
       ).trim(),
     ),
     growattGrottUrl: pickStr(
@@ -172,6 +190,7 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
     'tibberClientSecret',
     'tibberAppPassword',
     'myUplinkClientSecret',
+    'homeConnectClientSecret',
   ] as const;
 
   for (const key of secretKeys) {
@@ -195,6 +214,8 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
     'nibeModbusHost',
     'myUplinkClientId',
     'myUplinkRedirectUri',
+    'homeConnectClientId',
+    'homeConnectRedirectUri',
     'growattGrottUrl',
     'solarLocationLabel',
   ] as const;
@@ -277,6 +298,11 @@ export function getSanitizedConfigForUi(config: AppConfig): UiSettingsPayload {
       saved.myUplinkClientSecret,
       process.env.MYUPLINK_CLIENT_SECRET,
     ),
+    hasHomeConnectClientSecret: Boolean(config.homeConnectClientSecret),
+    homeConnectClientSecretSource: getSecretSource(
+      saved.homeConnectClientSecret,
+      process.env.HOME_CONNECT_CLIENT_SECRET,
+    ),
     tibberHomeId: config.tibberHomeId,
     tibberClientId: config.tibberClientId,
     tibberRedirectUri: config.tibberRedirectUri,
@@ -289,6 +315,8 @@ export function getSanitizedConfigForUi(config: AppConfig): UiSettingsPayload {
     nibeStartAdditionDm: config.nibeStartAdditionDm,
     myUplinkClientId: config.myUplinkClientId,
     myUplinkRedirectUri: config.myUplinkRedirectUri,
+    homeConnectClientId: config.homeConnectClientId,
+    homeConnectRedirectUri: config.homeConnectRedirectUri,
     growattGrottUrl: config.growattGrottUrl,
     solarLat: config.solarLat,
     solarLon: config.solarLon,

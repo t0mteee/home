@@ -39,6 +39,7 @@ interface SettingsDrawerProps {
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onDisconnectOauth: () => void;
   onDisconnectMyUplink: () => void;
+  onDisconnectHomeConnect: () => void;
   onSettingsSaved: () => void;
 }
 
@@ -86,6 +87,7 @@ export function SettingsDrawer({
   onSwitchMode,
   onDisconnectOauth,
   onDisconnectMyUplink,
+  onDisconnectHomeConnect,
   onSettingsSaved,
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('general');
@@ -117,6 +119,9 @@ export function SettingsDrawer({
   const [myUplinkClientId, setMyUplinkClientId] = useState('');
   const [myUplinkClientSecret, setMyUplinkClientSecret] = useState('');
   const [myUplinkRedirectUri, setMyUplinkRedirectUri] = useState('');
+  const [homeConnectClientId, setHomeConnectClientId] = useState('');
+  const [homeConnectClientSecret, setHomeConnectClientSecret] = useState('');
+  const [homeConnectRedirectUri, setHomeConnectRedirectUri] = useState('');
   const [solarLocationLabel, setSolarLocationLabel] = useState('Fjärås');
   const [solarLat, setSolarLat] = useState('57.4591');
   const [solarLon, setSolarLon] = useState('12.1751');
@@ -146,6 +151,8 @@ export function SettingsDrawer({
         setNibeStartAdditionDm(data.nibeStartAdditionDm != null ? String(data.nibeStartAdditionDm) : '');
         setMyUplinkClientId(data.myUplinkClientId);
         setMyUplinkRedirectUri(data.myUplinkRedirectUri);
+        setHomeConnectClientId(data.homeConnectClientId);
+        setHomeConnectRedirectUri(data.homeConnectRedirectUri);
         setSolarLocationLabel(data.solarLocationLabel);
         setSolarLat(String(data.solarLat));
         setSolarLon(String(data.solarLon));
@@ -154,6 +161,7 @@ export function SettingsDrawer({
         setTibberClientSecret('');
         setTibberAppPassword('');
         setMyUplinkClientSecret('');
+        setHomeConnectClientSecret('');
       })
       .catch(() => {
         // non-fatal
@@ -185,6 +193,7 @@ export function SettingsDrawer({
         setTibberClientSecret('');
         setTibberAppPassword('');
         setMyUplinkClientSecret('');
+        setHomeConnectClientSecret('');
         setSaveFeedback({ tone: 'good', text: successMsg });
         onSettingsSaved();
       }
@@ -207,6 +216,8 @@ export function SettingsDrawer({
       nibeStartAdditionDm: nibeStartAdditionDm.trim() ? Math.round(Number(nibeStartAdditionDm)) : null,
       myUplinkClientId,
       myUplinkRedirectUri,
+      homeConnectClientId,
+      homeConnectRedirectUri,
       solarLocationLabel: solarLocationLabel.trim() || 'Fjärås',
       solarLat: Number(solarLat) || 57.4591,
       solarLon: Number(solarLon) || 12.1751,
@@ -217,6 +228,9 @@ export function SettingsDrawer({
     if (tibberClientSecret.trim()) payload.tibberClientSecret = tibberClientSecret.trim();
     if (tibberAppPassword.trim()) payload.tibberAppPassword = tibberAppPassword.trim();
     if (myUplinkClientSecret.trim()) payload.myUplinkClientSecret = myUplinkClientSecret.trim();
+    if (homeConnectClientSecret.trim()) {
+      payload.homeConnectClientSecret = homeConnectClientSecret.trim();
+    }
 
     await persistUpdate(
       payload,
@@ -225,7 +239,12 @@ export function SettingsDrawer({
   };
 
   const handleRevertSecret = async (
-    key: 'tibberAccessToken' | 'tibberClientSecret' | 'tibberAppPassword' | 'myUplinkClientSecret',
+    key:
+      | 'tibberAccessToken'
+      | 'tibberClientSecret'
+      | 'tibberAppPassword'
+      | 'myUplinkClientSecret'
+      | 'homeConnectClientSecret',
     label: string,
   ) => {
     await persistUpdate(
@@ -516,6 +535,30 @@ export function SettingsDrawer({
                       : 'Valfri'}
                 </span>
               </div>
+
+              <div className="integration-row">
+                <span>Siemens Home Connect (vitvaror)</span>
+                {status.homeConnectConnected ? (
+                  <button type="button" className="icon-btn" onClick={onDisconnectHomeConnect}>
+                    <Unlink size={14} />
+                    Koppla från
+                  </button>
+                ) : status.homeConnectConfigured ? (
+                  <a
+                    id="btn-homeconnect-login"
+                    href="/api/auth/homeconnect/login"
+                    className="icon-btn is-primary"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Link2 size={14} />
+                    Logga in
+                  </a>
+                ) : (
+                  <button type="button" className="icon-btn" onClick={() => setTab('keys')}>
+                    Konfigurera
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="drawer-section">
@@ -592,6 +635,90 @@ export function SettingsDrawer({
                 </span>
               </div>
             )}
+
+            <div className="drawer-section">
+              <h3>Siemens Home Connect (spis, ugn, disk, tvätt &amp; tork)</h3>
+              <div className="subtle-hint" style={{ marginTop: -2 }}>
+                <span>
+                  Skapa gratis utvecklarapp på <code>developer.home-connect.com</code> → Applications
+                  → Register Application (OAuth Flow: <code>Authorization Code Grant Flow</code>).
+                </span>
+              </div>
+              <label className="stack-field">
+                <span>Home Connect Client ID</span>
+                <input
+                  id="input-homeconnect-id"
+                  className="field-input-full"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  placeholder="Klistra in Client ID"
+                  value={homeConnectClientId}
+                  onChange={(e) => setHomeConnectClientId(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>
+                  Home Connect Client Secret
+                  <SecretBadge
+                    source={serverSettings?.homeConnectClientSecretSource}
+                    onRevert={() =>
+                      handleRevertSecret('homeConnectClientSecret', 'Home Connect Client Secret')
+                    }
+                  />
+                </span>
+                <input
+                  id="input-homeconnect-secret"
+                  className="field-input-full masked-secret"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  placeholder={
+                    serverSettings?.hasHomeConnectClientSecret
+                      ? 'Sparad (lämna tomt för att behålla)'
+                      : 'Klistra in Client Secret'
+                  }
+                  value={homeConnectClientSecret}
+                  onChange={(e) => setHomeConnectClientSecret(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>Home Connect Redirect URI</span>
+                <input
+                  id="input-homeconnect-redirect"
+                  className="field-input-full"
+                  type="text"
+                  autoComplete="off"
+                  value={homeConnectRedirectUri}
+                  onChange={(e) => setHomeConnectRedirectUri(e.target.value)}
+                />
+              </label>
+              {status.homeConnectConnected ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ justifyContent: 'center' }}
+                  onClick={onDisconnectHomeConnect}
+                >
+                  <Unlink size={14} />
+                  Koppla från Siemens Home Connect
+                </button>
+              ) : (
+                status.homeConnectConfigured && (
+                  <a
+                    href="/api/auth/homeconnect/login"
+                    className="icon-btn is-primary"
+                    style={{ textDecoration: 'none', justifyContent: 'center' }}
+                  >
+                    <Link2 size={14} />
+                    Koppla Siemens Home Connect nu
+                  </a>
+                )
+              )}
+            </div>
 
             <div className="drawer-section">
               <h3>Tibber Grid Rewards (App-inloggning)</h3>

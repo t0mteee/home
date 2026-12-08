@@ -317,6 +317,53 @@ export interface GrowattLocalStatus {
   error?: string;
 }
 
+export interface HomeConnectRunEvent {
+  haId: string;
+  applianceName: string;
+  applianceType: string;
+  program: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationMinutes: number;
+  estimatedKwh: number;
+  estimatedCostSek: number | null;
+}
+
+export interface HomeConnectAppliance {
+  haId: string;
+  name: string;
+  brand: string;
+  type: string; // Dishwasher, Washer, Dryer, Oven, Hob, Hood, etc.
+  typeLabel: string; // Swedish label
+  connected: boolean;
+  operationState: string; // Kör, Fördröjd start, Klar, Pausad, Redo, Avstängd, Offline
+  isActive: boolean;
+  powerState: string | null;
+  doorState: string | null;
+  remoteStartAllowed: boolean;
+  activeProgram: string | null;
+  remainingSeconds: number | null;
+  estimatedEndIso: string | null;
+  progressPercent: number | null;
+  energyForecastPct: number | null;
+  estimatedCycleKwh: number | null;
+  estimatedCycleCostSek: number | null;
+  energyTodayKwh: number;
+  runsToday: number;
+}
+
+export interface HomeConnectOverview {
+  configured: boolean;
+  connected: boolean;
+  appliances: HomeConnectAppliance[];
+  activeCount: number;
+  totalEstimatedKwhToday: number;
+  totalEstimatedCostToday: number | null;
+  recentRuns: HomeConnectRunEvent[];
+  lastUpdated: string | null;
+  error?: string;
+}
+
 export interface IntegrationStatus {
   mode: 'live' | 'demo';
   tibberGraphqlConfigured: boolean;
@@ -335,6 +382,8 @@ export interface IntegrationStatus {
   myUplinkConnected: boolean;
   growattLocalConfigured: boolean;
   growattLocalConnected: boolean;
+  homeConnectConfigured: boolean;
+  homeConnectConnected: boolean;
   warnings: string[];
 }
 
@@ -374,6 +423,7 @@ export interface DashboardSnapshot {
   strategy: EnergyStrategy;
   autopilot: NibeAutopilotStatus;
   growattLocal?: GrowattLocalStatus;
+  homeConnect?: HomeConnectOverview;
   devices: ConnectedDevice[];
 }
 
@@ -389,6 +439,8 @@ export interface UiSettingsPayload {
   tibberAppPasswordSource: SecretSource;
   hasMyUplinkClientSecret: boolean;
   myUplinkClientSecretSource: SecretSource;
+  hasHomeConnectClientSecret: boolean;
+  homeConnectClientSecretSource: SecretSource;
 
   // Editable non-secret fields
   tibberHomeId: string;
@@ -403,6 +455,8 @@ export interface UiSettingsPayload {
   nibeStartAdditionDm: number | null;
   myUplinkClientId: string;
   myUplinkRedirectUri: string;
+  homeConnectClientId: string;
+  homeConnectRedirectUri: string;
   growattGrottUrl: string;
   solarLat: number;
   solarLon: number;
@@ -418,4 +472,5 @@ export interface UiSettingsUpdate extends Partial<UiSettingsPayload> {
   tibberClientSecret?: string | null;
   tibberAppPassword?: string | null;
   myUplinkClientSecret?: string | null;
+  homeConnectClientSecret?: string | null;
 }

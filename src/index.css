@@ -2087,6 +2087,295 @@ select {
   gap: 9px;
 }
 
+/* Siemens Home Connect Appliances Panel */
+.appliances-header-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.appliances-connect-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.appliances-connect-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 680px;
+}
+
+.appliances-connect-copy strong {
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.appliances-connect-copy p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.appliances-connect-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.appliances-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.appliance-tile {
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.appliance-tile.is-active {
+  border-color: var(--tone-good);
+  background: var(--tone-good-soft);
+}
+
+.appliance-tile.is-finished {
+  border-color: var(--border-strong);
+}
+
+.appliance-tile.is-offline {
+  opacity: 0.72;
+}
+
+.appliance-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appliance-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.appliance-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.appliance-icon.is-active {
+  color: var(--tone-good);
+  border-color: var(--tone-good);
+}
+
+.appliance-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.appliance-titles strong {
+  font-size: 0.84rem;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.appliance-type {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.appliance-active-body,
+.appliance-idle-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.appliance-program {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.appliance-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+}
+
+.appliance-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.appliance-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tone-good);
+  transition: width 0.4s ease;
+}
+
+.appliance-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.appliance-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.appliance-energy-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+}
+
+.appliance-idle-highlight {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--tone-good);
+}
+
+.appliance-idle-stat {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.appliance-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.appliance-mini-chip {
+  font-size: 0.68rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+}
+
+.appliance-mini-chip.warn {
+  color: var(--tone-warn);
+  border-color: var(--tone-warn);
+}
+
+.appliances-history {
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.appliances-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.appliances-history-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.appliances-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.appliances-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  flex-wrap: wrap;
+}
+
+.appliances-history-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.appliances-history-left,
+.appliances-history-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.appliances-history-left span,
+.appliances-history-right span {
+  color: var(--ink-secondary);
+}
+
+.appliances-history-when {
+  color: var(--ink-muted);
+  font-size: 0.73rem;
+}
+
+.appliances-footnote {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid {
@@ -2101,6 +2390,10 @@ select {
   .secondary-grid,
   .equal-grid {
     grid-template-columns: 1fr;
+  }
+
+  .appliances-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .price-now-strip {
@@ -2130,6 +2423,10 @@ select {
   }
 
   .hero-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .appliances-grid {
     grid-template-columns: 1fr;
   }
 

@@ -7,6 +7,7 @@ import type {
   NibeAutopilotStatus,
   PowerSample,
 } from '../shared/types';
+import { AppliancesCard } from './components/AppliancesCard';
 import { EnergyStrategyCard } from './components/EnergyStrategyCard';
 import { EvChargingCard } from './components/EvChargingCard';
 import { Header } from './components/Header';
@@ -95,6 +96,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const oauth = params.get('oauth');
     const myuplink = params.get('myuplink');
+    const homeconnect = params.get('homeconnect');
     const reason = params.get('reason');
     if (oauth === 'connected') {
       setOauthNotice({
@@ -118,6 +120,18 @@ export default function App() {
       setOauthNotice({
         tone: 'warn',
         text: `Kunde inte slutföra myUplink-inloggningen${reason ? `: ${reason}` : '.'}`,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (homeconnect === 'connected') {
+      setOauthNotice({
+        tone: 'good',
+        text: 'Siemens Home Connect är nu kopplat! Dina vitvaror hämtas automatiskt.',
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (homeconnect === 'error') {
+      setOauthNotice({
+        tone: 'warn',
+        text: `Kunde inte slutföra Siemens Home Connect-inloggningen${reason ? `: ${reason}` : '.'}`,
       });
       window.history.replaceState({}, '', window.location.pathname);
     }
@@ -235,6 +249,11 @@ export default function App() {
 
   const handleDisconnectMyUplink = async () => {
     await fetch('/api/auth/myuplink/disconnect', { method: 'POST' });
+    await fetchOverview(true);
+  };
+
+  const handleDisconnectHomeConnect = async () => {
+    await fetch('/api/auth/homeconnect/disconnect', { method: 'POST' });
     await fetchOverview(true);
   };
 
@@ -437,6 +456,13 @@ export default function App() {
         />
       </div>
 
+      {/* Row 6: Siemens Home Connect Smart Appliances */}
+      <AppliancesCard
+        homeConnect={snapshot.homeConnect}
+        status={snapshot.status}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
@@ -457,6 +483,7 @@ export default function App() {
         onSwitchMode={handleSwitchMode}
         onDisconnectOauth={handleDisconnectOauth}
         onDisconnectMyUplink={handleDisconnectMyUplink}
+        onDisconnectHomeConnect={handleDisconnectHomeConnect}
         onSettingsSaved={() => fetchOverview(true)}
       />
     </main>
