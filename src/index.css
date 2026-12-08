@@ -307,6 +307,7 @@ select {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .panel-header {
@@ -555,9 +556,19 @@ select {
   background: var(--surface-inset);
   border: 1px solid var(--border);
   gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.segmented::-webkit-scrollbar {
+  display: none;
 }
 
 .segmented button {
+  white-space: nowrap;
+  flex-shrink: 0;
   border: none;
   background: transparent;
   padding: 5px 10px;
@@ -1260,32 +1271,6 @@ select {
   background: var(--surface-inset);
   overflow: hidden;
   container-type: inline-size;
-}
-
-@container (max-width: 470px) {
-  .flow-node {
-    min-width: 108px;
-    padding: 6px 8px;
-    gap: 6px;
-  }
-
-  .flow-node-icon {
-    width: 24px;
-    height: 24px;
-  }
-
-  .flow-node-val {
-    font-size: 0.8rem;
-  }
-
-  .flow-hub {
-    min-width: 88px;
-    padding: 7px 10px;
-  }
-
-  .flow-hub-val {
-    font-size: 0.9rem;
-  }
 }
 
 .flow-svg {
@@ -3025,6 +3010,19 @@ select {
   color: var(--ink-muted);
 }
 
+/* iOS PWA Safe Area & Touch Polish */
+body {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+.app-shell {
+  padding-top: max(18px, env(safe-area-inset-top));
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  padding-left: max(18px, env(safe-area-inset-left));
+  padding-right: max(18px, env(safe-area-inset-right));
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid {
@@ -3039,10 +3037,6 @@ select {
   .secondary-grid,
   .equal-grid {
     grid-template-columns: 1fr;
-  }
-
-  .widget-slot {
-    grid-column: 1 / -1;
   }
 
   .appliances-grid {
@@ -3069,10 +3063,72 @@ select {
   }
 }
 
+/* Stack 12-column dashboard below iPad Landscape (so iPad 1024px+ keeps multi-column layout!) */
+@media (max-width: 860px) {
+  .widget-slot {
+    grid-column: 1 / -1;
+  }
+
+  .dashboard-grid {
+    gap: 14px;
+  }
+}
+
 @media (max-width: 720px) {
   .app-shell {
-    padding: 14px 14px 28px;
-    gap: 14px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    gap: 12px;
+  }
+
+  .panel {
+    padding: 14px 14px;
+    gap: 12px;
+  }
+
+  .topbar {
+    gap: 10px;
+  }
+
+  .topbar-title {
+    font-size: 1.25rem;
+  }
+
+  .topbar-subtitle,
+  .clock-date {
+    display: none;
+  }
+
+  .topbar-right {
+    gap: 6px;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .clock-block {
+    padding: 6px 10px;
+  }
+
+  .icon-btn {
+    height: 34px;
+    padding: 0 9px;
+  }
+
+  #btn-edit-layout span,
+  #btn-open-settings span {
+    display: none;
+  }
+
+  .big-value {
+    font-size: 2.3rem;
+  }
+
+  .today-inline-stats {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
   }
 
   .hero-grid {
@@ -3085,12 +3141,70 @@ select {
 
   .price-now-strip {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: 10px;
+  }
+
+  .chart-controls {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  /* NIBE tabs & controls: crisp 5-column iOS-style tab bar (all 5 tabs 100% visible, zero overflow!) */
+  .nibe-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    overflow: hidden;
+  }
+
+  .nibe-tabs button {
+    flex-direction: column;
+    justify-content: center;
+    padding: 6px 2px;
+    font-size: 0.65rem;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .nibe-controls-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .hw-mode-group {
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+
+  .hw-mode-group .segmented {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .hw-mode-group .segmented button {
+    flex: 1;
+    padding: 5px 6px;
+    font-size: 0.73rem;
+  }
+
+  .stepper-control {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .stat-row {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
   }
 
   .nibe-metrics-grid,
   .nibe-metrics-grid.has-five {
     grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
   }
 
   .settings-mini-grid,
@@ -3105,16 +3219,85 @@ select {
     padding: 6px 8px;
   }
 
-  .flow-node {
-    min-width: 122px;
-    padding: 7px 9px;
-  }
-
-  .clock-date {
-    display: none;
-  }
-
   .chart-container {
-    height: 230px;
+    height: 226px;
+  }
+}
+
+/* Container query placed after base .flow-node/.flow-hub rules so it cleanly wins cascade on mobile & 1/3 widgets */
+@container (max-width: 470px) {
+  .flow-stage {
+    height: 244px;
+    min-height: 236px;
+  }
+
+  .flow-node {
+    min-width: 0;
+    width: 124px;
+    padding: 6px 7px;
+    gap: 5px;
+  }
+
+  .flow-node.pos-tl,
+  .flow-node.pos-tr {
+    top: 8px;
+  }
+
+  .flow-node.pos-bl,
+  .flow-node.pos-br {
+    bottom: 8px;
+  }
+
+  .flow-node.pos-tl,
+  .flow-node.pos-bl {
+    left: 6px;
+  }
+
+  .flow-node.pos-tr,
+  .flow-node.pos-br {
+    right: 6px;
+  }
+
+  .flow-node-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .flow-node-body {
+    min-width: 0;
+  }
+
+  .flow-node-label {
+    font-size: 0.61rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .flow-node-val {
+    font-size: 0.76rem;
+  }
+
+  .flow-hub {
+    min-width: 82px;
+    padding: 6px 10px;
+  }
+
+  .flow-hub-label {
+    font-size: 0.62rem;
+  }
+
+  .flow-hub-val {
+    font-size: 0.84rem;
+  }
+
+  .flow-appliances-dock {
+    gap: 4px;
+    padding: 0 6px 8px;
+  }
+
+  .flow-app-chip {
+    padding: 2px 6px;
+    font-size: 0.64rem;
   }
 }

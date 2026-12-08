@@ -584,7 +584,14 @@ export function PriceConsumptionChart({
           {series.map((p, idx) => {
             const d = new Date(p.startsAt);
             const isTopOfHour = d.getMinutes() === 0;
-            const stepHours = showTomorrow && hasTomorrow ? 6 : 3;
+            const stepHours =
+              vbWidth < 460
+                ? showTomorrow && hasTomorrow
+                  ? 12
+                  : 6
+                : showTomorrow && hasTomorrow
+                  ? 6
+                  : 3;
             if (!isTopOfHour || d.getHours() % stepHours !== 0) return null;
             const x = padLeft + idx * barStep + barW / 2;
             return (
@@ -594,7 +601,7 @@ export function PriceConsumptionChart({
                 y={vbHeight - 8}
                 textAnchor="middle"
                 fill="var(--ink-muted)"
-                fontSize="11"
+                fontSize={vbWidth < 460 ? '10' : '11'}
                 fontFamily="var(--font-mono)"
               >
                 {String(d.getHours()).padStart(2, '0')}:00
