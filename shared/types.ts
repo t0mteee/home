@@ -25,6 +25,7 @@ export interface ConsumptionPoint {
   profit?: number | null;
   unitPrice: number | null;
   currency: string;
+  isLivePulse?: boolean;
 }
 
 export interface DailyConsumptionPoint {
@@ -148,6 +149,12 @@ export interface NibeHistorySample {
   indoorHumidity: number | null;
 }
 
+export interface NibeRoomSensor {
+  name: string;
+  tempC: number | null;
+  humidityPct: number | null;
+}
+
 export interface NibeTelemetry {
   source: 'nibe_modbus' | 'myuplink' | 'nibe_hybrid' | 'tibber_data_api' | 'demo' | 'unconfigured';
   connected: boolean;
@@ -170,6 +177,7 @@ export interface NibeTelemetry {
   curveOffset: number | null;
   moreHotWaterHours: number | null;
   operatingMode: string | null;
+  roomSensors?: NibeRoomSensor[];
   settings?: NibeSettingsOverview;
   history?: NibeHistorySample[];
   lastUpdated: string | null;

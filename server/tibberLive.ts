@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import WebSocket from 'ws';
 import type { LiveMeasurement, PowerSample } from '../shared/types.js';
 
@@ -5,6 +7,18 @@ type LiveListener = (measurement: LiveMeasurement) => void;
 
 const MAX_HISTORY = 90;
 const USER_AGENT = 'HomeEnergyPanel/1.0.0 com.tibber/1.8.3';
+
+export interface PulseHourlyBucket {
+  hourStartIso: string; // Top-of-hour ISO (UTC)
+  hourEndIso: string;
+  boughtKwh: number;
+  soldKwh: number;
+  startAccCons: number | null;
+  endAccCons: number | null;
+  startAccProd: number | null;
+  endAccProd: number | null;
+  samples: number;
+}
 
 export class TibberPulseManager {
   private ws: WebSocket | null = null;
@@ -21,6 +35,120 @@ export class TibberPulseManager {
   private ackTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private stopped = false;
+
+  // Hourly accumulator persisted to .data/pulse-hourly.json so chart never lags 2-3h behind live!
+  private readonly hourlyFile: string | null;
+  private hourlyBuckets = new Map<string, PulseHourlyBucket>();
+  private lastSampleMs = 0;
+  private lastPersistMs = 0;
+
+  constructor(dataDir?: string) {
+    this.hourlyFile = dataDir ? path.join(dataDir, 'pulse-hourly.json') : null;
+    this.loadHourlyBuckets();
+  }
+
+  private loadHourlyBuckets() {
+    if (!this.hourlyFile) return;
+    try {
+      if (!fs.existsSync(this.hourlyFile)) return;
+      const arr = JSON.parse(fs.readFileSync(this.hourlyFile, 'utf-8')) as PulseHourlyBucket[];
+      if (!Array.isArray(arr)) return;
+      const cutoff = Date.now() - 48 * 3600_000;
+      for (const b of arr) {
+        if (b?.hourStartIso && Date.parse(b.hourStartIso) >= cutoff) {
+          this.hourlyBuckets.set(b.hourStartIso, b);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private saveHourlyBuckets(force = false) {
+    if (!this.hourlyFile) return;
+    const now = Date.now();
+    if (!force && now - this.lastPersistMs < 30_000) return;
+    this.lastPersistMs = now;
+    try {
+      const cutoff = now - 48 * 3600_000;
+      const list = Array.from(this.hourlyBuckets.values())
+        .filter((b) => Date.parse(b.hourStartIso) >= cutoff)
+        .sort((a, b) => a.hourStartIso.localeCompare(b.hourStartIso));
+      fs.mkdirSync(path.dirname(this.hourlyFile), { recursive: true });
+      fs.writeFileSync(this.hourlyFile, JSON.stringify(list, null, 2), 'utf-8');
+    } catch {
+      // non-fatal
+    }
+  }
+
+  private recordHourlyPulse(m: LiveMeasurement) {
+    const tsMs = Date.parse(m.timestamp) || Date.now();
+    const dtHours =
+      this.lastSampleMs > 0
+        ? Math.max(0, Math.min(0.02, (tsMs - this.lastSampleMs) / 3_600_000))
+        : 0;
+    this.lastSampleMs = tsMs;
+
+    const d = new Date(tsMs);
+    d.setMinutes(0, 0, 0);
+    const hourStartIso = d.toISOString();
+    const hourEndIso = new Date(d.getTime() + 3600_000).toISOString();
+
+    let bucket = this.hourlyBuckets.get(hourStartIso);
+    if (!bucket) {
+      bucket = {
+        hourStartIso,
+        hourEndIso,
+        boughtKwh: 0,
+        soldKwh: 0,
+        startAccCons: m.accumulatedConsumption,
+        endAccCons: m.accumulatedConsumption,
+        startAccProd: m.accumulatedProduction ?? null,
+        endAccProd: m.accumulatedProduction ?? null,
+        samples: 0,
+      };
+      this.hourlyBuckets.set(hourStartIso, bucket);
+    }
+
+    bucket.samples += 1;
+
+    // Prefer exact delta of Tibber's daily accumulated meters when available within the hour
+    if (m.accumulatedConsumption != null) {
+      if (bucket.startAccCons == null || m.accumulatedConsumption < bucket.startAccCons) {
+        bucket.startAccCons = m.accumulatedConsumption;
+      }
+      bucket.endAccCons = m.accumulatedConsumption;
+      const diff = bucket.endAccCons - bucket.startAccCons;
+      if (diff >= 0 && diff < 25) {
+        bucket.boughtKwh = Number(Math.max(bucket.boughtKwh, diff).toFixed(3));
+      }
+    } else if (dtHours > 0 && m.power > 0) {
+      bucket.boughtKwh = Number((bucket.boughtKwh + (m.power / 1000) * dtHours).toFixed(3));
+    }
+
+    if (m.accumulatedProduction != null) {
+      if (bucket.startAccProd == null || m.accumulatedProduction < bucket.startAccProd) {
+        bucket.startAccProd = m.accumulatedProduction;
+      }
+      bucket.endAccProd = m.accumulatedProduction;
+      const diff = bucket.endAccProd - bucket.startAccProd;
+      if (diff >= 0 && diff < 25) {
+        bucket.soldKwh = Number(Math.max(bucket.soldKwh, diff).toFixed(3));
+      }
+    } else if (dtHours > 0 && (m.powerProduction ?? 0) > 0) {
+      bucket.soldKwh = Number(
+        (bucket.soldKwh + ((m.powerProduction ?? 0) / 1000) * dtHours).toFixed(3),
+      );
+    }
+
+    this.saveHourlyBuckets(false);
+  }
+
+  public getHourlyBuckets(): PulseHourlyBucket[] {
+    return Array.from(this.hourlyBuckets.values()).sort((a, b) =>
+      a.hourStartIso.localeCompare(b.hourStartIso),
+    );
+  }
 
   public start(token: string, homeId: string, wsUrl: string): void {
     if (this.token === token && this.homeId === homeId && this.ws) {
@@ -225,6 +353,8 @@ export class TibberPulseManager {
     if (this.history.length > MAX_HISTORY) {
       this.history.shift();
     }
+
+    this.recordHourlyPulse(measurement);
 
     for (const listener of this.listeners) {
       listener(measurement);

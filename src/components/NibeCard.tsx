@@ -333,6 +333,18 @@ export function NibeCard({
             </div>
           </div>
 
+          {nibe.roomSensors && nibe.roomSensors.length > 0 && (
+            <div className="room-sensors-strip" aria-label="Inomhusgivare">
+              {nibe.roomSensors.map((s) => (
+                <span className="device-pill" key={s.name}>
+                  {s.name}:{' '}
+                  {s.tempC != null ? `${s.tempC.toFixed(1).replace('.', ',')} °C` : '—'}
+                  {s.humidityPct != null ? ` · ${s.humidityPct} % RF` : ''}
+                </span>
+              ))}
+            </div>
+          )}
+
           {/* Direct Modbus Controls */}
           {nibe.connected && nibe.writable && (
             <div className="nibe-control-stack">

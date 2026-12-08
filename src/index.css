@@ -1570,6 +1570,13 @@ select {
   flex-wrap: wrap;
 }
 
+.room-sensors-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .hw-mode-group .segmented button.active {
   background: var(--accent-soft);
   color: var(--accent);

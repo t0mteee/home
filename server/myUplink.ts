@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { NibeRoomSensor } from '../shared/types.js';
 import type { AppConfig } from './config.js';
 import { HOT_WATER_DEMAND_LABELS } from './nibeModbus.js';
 
@@ -33,6 +34,7 @@ export interface MyUplinkExtractedData {
   productName: string | null;
   indoorTemp: number | null;
   indoorHumidity: number | null;
+  roomSensors: NibeRoomSensor[];
   outdoorTemp: number | null;
   hotWaterTemp: number | null;
   supplyTemp: number | null;
@@ -328,25 +330,51 @@ export class MyUplinkClient {
     const device = primaryDevice;
     this.lastRawPoints = allPoints;
 
-    // NOTE: Only use verified myUplink 4/5-digit parameter IDs + strict name/unit matching
-    // (never small Modbus register numbers like 8 or 11 which mean different things in myUplink!)
+    // NOTE: Verified S735-4 myUplink IDs (50827 = Luftfuktighet: Trådlös, 48502 = Klimatsystem 1, 50660/50662 = room temps)
     const indoorHumidityPt = findPoint(this.lastRawPoints, {
-      ids: ['13641', '13640', '40942', '40943', '40944', '2221', '2222'],
+      ids: ['50827', '48502', '13641', '13640', '40942', '40943', '40944'],
       namePatterns: [
-        /relative\s*humidity|relativ\s*luftfukt|luftfuktighet|indoor\s*humidity|room\s*humidity|humidity|\bfukt\b|\bths\b|\brhu\b/i,
+        /luftfuktighet|relative\s*humidity|relativ\s*luftfukt|indoor\s*humidity|room\s*humidity|humidity|\bfukt\b|\bths\b|\brhu\b/i,
       ],
-      excludePatterns: [/fan|fläkt|pump|speed|hastighet|pwm|valve|ventil|battery|batteri|signal|rssi/i],
+      excludePatterns: [/styr\s*luftfukt|fan|fläkt|pump|speed|hastighet|pwm|valve|ventil|battery|batteri|signal|rssi/i],
       unitFilter: /%|rh/i,
       valueCheck: (v) => v >= 5 && v <= 100,
     });
 
     const indoorTempPt = findPoint(this.lastRawPoints, {
-      ids: ['40033', '13639', '40941'],
-      namePatterns: [/\bbt50\b|room\s*temp|rumstemp|\bths\b.*temp|\brmu\b.*temp|\brts\b/i],
-      excludePatterns: [/setpoint|target|börvärde|offset|min|max|outdoor|ute|supply|return|exhaust|frånluft/i],
+      ids: ['50660', '50662', '40033', '13639', '40941'],
+      namePatterns: [/^temperatur:\s*|\bbt50\b|room\s*temp|rumstemp|\bths\b.*temp|\brmu\b.*temp|\brts\b/i],
+      excludePatterns: [/setpoint|target|börvärde|offset|min|max|outdoor|ute|supply|return|exhaust|frånluft|klimat/i],
       unitFilter: /°c|\bc\b/i,
       valueCheck: (v) => v >= 5 && v <= 35,
     });
+
+    // Extract all named indoor sensors from Klimatsystem 1 (e.g. "Temperatur: Entré", "Temperatur: Trådlös", "Luftfuktighet: Trådlös")
+    const sensorMap = new Map<string, NibeRoomSensor>();
+    for (const p of this.lastRawPoints) {
+      if (!Number.isFinite(p.value)) continue;
+      const pname = p.parameterName ?? '';
+      const unit = p.parameterUnit ?? '';
+      const tempMatch = pname.match(/^Temperatur:\s*(.+)$/i) || pname.match(/^Temperature:\s*(.+)$/i);
+      if (tempMatch && /°c/i.test(unit) && p.value >= 5 && p.value <= 35) {
+        const room = tempMatch[1].trim();
+        if (!/klimat|system|ute|outdoor/i.test(room)) {
+          const cur = sensorMap.get(room) ?? { name: room, tempC: null, humidityPct: null };
+          cur.tempC = Number(p.value.toFixed(1));
+          sensorMap.set(room, cur);
+        }
+      }
+      const humMatch = pname.match(/^Luftfuktighet:\s*(.+)$/i) || pname.match(/^Humidity:\s*(.+)$/i);
+      if (humMatch && /%|rh/i.test(unit) && p.value >= 5 && p.value <= 100) {
+        const room = humMatch[1].trim();
+        if (!/klimat|system/i.test(room)) {
+          const cur = sensorMap.get(room) ?? { name: room, tempC: null, humidityPct: null };
+          cur.humidityPct = Math.round(p.value);
+          sensorMap.set(room, cur);
+        }
+      }
+    }
+    const roomSensors = Array.from(sensorMap.values());
 
     const outdoorTempPt = findPoint(this.lastRawPoints, {
       ids: ['40004'],
@@ -472,6 +500,7 @@ export class MyUplinkClient {
       productName: device.product?.name ?? 'NIBE S735-4',
       indoorTemp: indoorTempPt ? Number(indoorTempPt.value.toFixed(1)) : null,
       indoorHumidity: indoorHumidityPt ? Number(indoorHumidityPt.value.toFixed(1)) : null,
+      roomSensors,
       outdoorTemp: outdoorTempPt ? Number(outdoorTempPt.value.toFixed(1)) : null,
       hotWaterTemp: hotWaterPt ? Number(hotWaterPt.value.toFixed(1)) : null,
       supplyTemp: supplyPt ? Number(supplyPt.value.toFixed(1)) : null,

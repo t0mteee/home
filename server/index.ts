@@ -23,7 +23,7 @@ import { TibberPulseManager } from './tibberLive.js';
 
 const config = loadConfig();
 const app = express();
-const pulseManager = new TibberPulseManager();
+const pulseManager = new TibberPulseManager(config.dataDir);
 const dataApiClient = new TibberDataApiClient(config);
 const myUplinkClient = new MyUplinkClient(config);
 const gridRewardsClient = new TibberGridRewardsClient(config);
@@ -162,7 +162,8 @@ async function buildLiveSnapshot(
         : modbusNibe.model,
       indoorTemp: modbusNibe.indoorTemp ?? myUplinkData?.indoorTemp ?? dataApiNibe?.indoorTemp ?? null,
       indoorHumidity:
-        modbusNibe.indoorHumidity ?? myUplinkData?.indoorHumidity ?? dataApiNibe?.indoorHumidity ?? null,
+        myUplinkData?.indoorHumidity ?? modbusNibe.indoorHumidity ?? dataApiNibe?.indoorHumidity ?? null,
+      roomSensors: myUplinkData?.roomSensors?.length ? myUplinkData.roomSensors : undefined,
       outdoorTemp: modbusNibe.outdoorTemp ?? myUplinkData?.outdoorTemp ?? null,
       hotWaterTemp: modbusNibe.hotWaterTemp ?? myUplinkData?.hotWaterTemp ?? null,
       supplyTemp: supply,
@@ -184,6 +185,7 @@ async function buildLiveSnapshot(
       outdoorTemp: myUplinkData.outdoorTemp,
       indoorTemp: myUplinkData.indoorTemp ?? dataApiNibe?.indoorTemp ?? null,
       indoorHumidity: myUplinkData.indoorHumidity,
+      roomSensors: myUplinkData.roomSensors.length ? myUplinkData.roomSensors : undefined,
       targetTemp: dataApiNibe?.targetTemp ?? null,
       hotWaterTemp: myUplinkData.hotWaterTemp,
       hotWaterChargingTemp: null,
@@ -329,13 +331,90 @@ async function buildLiveSnapshot(
     gridRewards,
   });
 
+  // Merge official Tibber hourly billing with live Tibber Pulse hourly buckets so the chart never lags 2-4h behind!
+  const currency = gqlData?.currency ?? 'SEK';
+  const mergedHourly = [...(gqlData?.hourlyConsumption ?? [])];
+  const hourKeyOf = (iso: string) => {
+    const d = new Date(iso);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+  };
+  const existingKeys = new Set(mergedHourly.map((c) => hourKeyOf(c.from)));
+
+  for (const b of pulseManager.getHourlyBuckets()) {
+    const k = hourKeyOf(b.hourStartIso);
+    if (!existingKeys.has(k) && (b.boughtKwh > 0 || b.soldKwh > 0 || b.samples > 2)) {
+      existingKeys.add(k);
+      mergedHourly.push({
+        from: b.hourStartIso,
+        to: b.hourEndIso,
+        consumption: b.boughtKwh,
+        cost: null,
+        production: b.soldKwh > 0 ? b.soldKwh : null,
+        profit: null,
+        unitPrice: null,
+        currency,
+        isLivePulse: true,
+      });
+    }
+  }
+
+  // If there is still an unbilled gap today between last billing hour and current hour, distribute Pulse daily totals cleanly
+  if (latestLive && (latestLive.accumulatedConsumption != null || latestLive.accumulatedProduction != null)) {
+    const now = new Date();
+    const todayY = now.getFullYear();
+    const todayM = now.getMonth();
+    const todayD = now.getDate();
+    const currentHour = now.getHours();
+
+    let sumTodayCons = 0;
+    let sumTodayProd = 0;
+    for (const c of mergedHourly) {
+      const d = new Date(c.from);
+      if (d.getFullYear() === todayY && d.getMonth() === todayM && d.getDate() === todayD) {
+        sumTodayCons += c.consumption ?? 0;
+        sumTodayProd += c.production ?? 0;
+      }
+    }
+
+    const missingHours: number[] = [];
+    for (let h = 0; h <= currentHour; h++) {
+      const k = `${todayY}-${todayM}-${todayD}-${h}`;
+      if (!existingKeys.has(k)) missingHours.push(h);
+    }
+
+    if (missingHours.length > 0) {
+      const remCons = Math.max(0, (latestLive.accumulatedConsumption ?? 0) - sumTodayCons);
+      const remProd = Math.max(0, (latestLive.accumulatedProduction ?? 0) - sumTodayProd);
+      const perCons = Number((remCons / missingHours.length).toFixed(3));
+      const perProd = Number((remProd / missingHours.length).toFixed(3));
+
+      for (const h of missingHours) {
+        const fromDt = new Date(todayY, todayM, todayD, h, 0, 0, 0);
+        const toDt = new Date(todayY, todayM, todayD, h + 1, 0, 0, 0);
+        mergedHourly.push({
+          from: fromDt.toISOString(),
+          to: toDt.toISOString(),
+          consumption: perCons,
+          cost: null,
+          production: perProd > 0.005 ? perProd : null,
+          profit: null,
+          unitPrice: null,
+          currency,
+          isLivePulse: true,
+        });
+      }
+    }
+  }
+
+  mergedHourly.sort((a, b) => Date.parse(a.from) - Date.parse(b.from));
+
   return {
     generatedAt: new Date().toISOString(),
     home: {
       id: gqlData?.homeId ?? 'home',
       name: gqlData?.homeName ?? 'Katjavägen 3',
       address: gqlData?.address ?? config.solarLocationLabel,
-      currency: gqlData?.currency ?? 'SEK',
+      currency,
       mainFuseSize: gqlData?.mainFuseSize ?? config.mainFuseAmps,
     },
     status: {
@@ -366,7 +445,7 @@ async function buildLiveSnapshot(
       tomorrowAvailable: (gqlData?.tomorrowPrices?.length ?? 0) > 0,
     },
     consumption: {
-      hourly: gqlData?.hourlyConsumption ?? [],
+      hourly: mergedHourly,
       daily: gqlData?.dailyConsumption ?? [],
       monthly: gqlData?.monthlyEnergy ?? [],
       monthTotalKwh: gqlData?.monthTotalKwh ?? 0,

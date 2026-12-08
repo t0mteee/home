@@ -289,13 +289,13 @@ export function PriceConsumptionChart({
             )}
             {hoveredConsumption?.consumption != null && (
               <div className="chart-tooltip-row">
-                <span>Köpt el (timme)</span>
+                <span>Köpt el {hoveredConsumption.isLivePulse ? '(Pulse live)' : '(timme)'}</span>
                 <strong>{formatKwh(hoveredConsumption.consumption, 2)}</strong>
               </div>
             )}
             {hoveredConsumption?.production != null && hoveredConsumption.production > 0 && (
               <div className="chart-tooltip-row">
-                <span>Såld solel (timme)</span>
+                <span>Såld solel {hoveredConsumption.isLivePulse ? '(Pulse live)' : '(timme)'}</span>
                 <strong style={{ color: 'var(--tone-good)' }}>
                   +{formatKwh(hoveredConsumption.production, 2)}
                 </strong>
