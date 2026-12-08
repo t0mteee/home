@@ -1,16 +1,20 @@
+import { ArrowDownRight, ArrowRight, ArrowUpRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ConsumptionPoint, PricePoint } from '../../shared/types';
 import {
   aggregatePricesToHourly,
   formatKwh,
   formatPrice,
+  formatPriceNumber,
   formatTimeHM,
   getPriceBarColor,
+  getPriceLevelLabel,
   type CheapestWindow,
   type PriceUnitMode,
 } from '../utils/format';
 
 interface PriceConsumptionChartProps {
+  current: PricePoint | null;
   todayPrices: PricePoint[];
   tomorrowPrices: PricePoint[];
   nativeResolution: 'QUARTER_HOURLY' | 'HOURLY';
@@ -24,6 +28,7 @@ interface PriceConsumptionChartProps {
 }
 
 export function PriceConsumptionChart({
+  current,
   todayPrices,
   tomorrowPrices,
   nativeResolution,
@@ -41,6 +46,36 @@ export function PriceConsumptionChart({
   const hasTomorrow = tomorrowPrices.length > 0;
   const effectiveResolution =
     nativeResolution === 'HOURLY' ? 'HOURLY' : viewResolution;
+
+  // Current price summary (merged from CurrentPriceCard)
+  const levelInfo = getPriceLevelLabel(current?.level);
+  const todayStats = useMemo(() => {
+    const vals = todayPrices.map((p) => p.total);
+    if (!vals.length) return { min: null, max: null, avg: null };
+    return {
+      min: Math.min(...vals),
+      max: Math.max(...vals),
+      avg: vals.reduce((a, b) => a + b, 0) / vals.length,
+    };
+  }, [todayPrices]);
+
+  const nextPrice = useMemo(() => {
+    if (!current) return null;
+    const all = [...todayPrices, ...tomorrowPrices];
+    const idx = all.findIndex((p) => p.startsAt === current.startsAt);
+    return idx !== -1 && idx + 1 < all.length ? all[idx + 1] : null;
+  }, [current, todayPrices, tomorrowPrices]);
+
+  const priceDelta =
+    current && nextPrice ? Number((nextPrice.total - current.total).toFixed(4)) : null;
+
+  const markerPct =
+    current && todayStats.min != null && todayStats.max != null && todayStats.max > todayStats.min
+      ? Math.max(
+          0,
+          Math.min(100, ((current.total - todayStats.min) / (todayStats.max - todayStats.min)) * 100),
+        )
+      : 50;
 
   const series = useMemo(() => {
     const raw = showTomorrow && hasTomorrow ? [...todayPrices, ...tomorrowPrices] : todayPrices;
@@ -193,12 +228,12 @@ export function PriceConsumptionChart({
       : 10;
 
   return (
-    <section className="panel" aria-label="Elprisgraf idag och imorgon">
+    <section className="panel" aria-label="Elpris just nu samt pris och förbrukning över dygnet">
       <div className="panel-header">
         <div className="panel-title-group">
-          <span className="panel-eyebrow">Pris & förbrukning över dygnet</span>
+          <span className="panel-eyebrow">Spotpris inkl. moms &amp; skatt · Pris &amp; förbrukning</span>
           <h2 className="panel-heading">
-            Elpris {showTomorrow && hasTomorrow ? 'idag & imorgon' : 'idag'}
+            Elpris just nu &amp; {showTomorrow && hasTomorrow ? 'idag + imorgon' : 'idag'}
           </h2>
         </div>
 
@@ -258,6 +293,64 @@ export function PriceConsumptionChart({
           >
             kWh-kurva
           </button>
+        </div>
+      </div>
+
+      {/* Unified Current Price Strip */}
+      <div className="price-now-strip">
+        <div className="price-now-main">
+          <div className="price-now-value-row">
+            <span className="price-now-big mono" id="current-price-value">
+              {formatPriceNumber(current?.total, priceUnit)}
+            </span>
+            <span className="big-unit">{priceUnit === 'ore' ? 'öre/kWh' : 'kr/kWh'}</span>
+            <span className={`tone-tag ${levelInfo.tone}`}>{levelInfo.label}</span>
+          </div>
+          <div className="delta-line">
+            {priceDelta != null && nextPrice ? (
+              <>
+                {priceDelta > 0.02 ? (
+                  <ArrowUpRight size={15} color="var(--tone-alert)" />
+                ) : priceDelta < -0.02 ? (
+                  <ArrowDownRight size={15} color="var(--tone-good)" />
+                ) : (
+                  <ArrowRight size={15} color="var(--ink-muted)" />
+                )}
+                <span>
+                  Nästa ({formatTimeHM(nextPrice.startsAt)}):{' '}
+                  <strong className="mono">{formatPrice(nextPrice.total, priceUnit)}</strong>
+                </span>
+              </>
+            ) : (
+              <span>Uppdateras löpande från Tibber</span>
+            )}
+          </div>
+        </div>
+
+        <div className="price-now-gauge" aria-label="Dagens prisspann">
+          <div className="range-bar">
+            <div className="range-marker" style={{ left: `${markerPct}%` }} />
+          </div>
+          <div className="range-labels">
+            <span>Lägst {formatPrice(todayStats.min, priceUnit)}</span>
+            <span>Snitt {formatPrice(todayStats.avg, priceUnit)}</span>
+            <span>Högst {formatPrice(todayStats.max, priceUnit)}</span>
+          </div>
+        </div>
+
+        <div className="price-now-meta">
+          <div className="price-now-cell">
+            <span>Spotpris</span>
+            <strong className="mono">{formatPrice(current?.energy, priceUnit)}</strong>
+          </div>
+          <div className="price-now-cell">
+            <span>Skatt &amp; moms</span>
+            <strong className="mono">{formatPrice(current?.tax, priceUnit)}</strong>
+          </div>
+          <div className="price-now-cell">
+            <span>Imorgon</span>
+            <strong>{hasTomorrow ? 'Publicerat' : 'Kl. ~13:00'}</strong>
+          </div>
         </div>
       </div>
 

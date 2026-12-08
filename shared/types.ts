@@ -180,6 +180,7 @@ export interface NibeTelemetry {
   roomSensors?: NibeRoomSensor[];
   settings?: NibeSettingsOverview;
   history?: NibeHistorySample[];
+  historyLong?: NibeHistorySample[]; // Hourly averages up to 30 days
   lastUpdated: string | null;
   error?: string;
 }
@@ -227,6 +228,7 @@ export interface TibberGridRewards {
   currency: string;
   flexDevices: string[];
   events: GridRewardEvent[];
+  monthlyHistory?: Array<{ monthKey: string; amount: number; currency: string }>;
   lastUpdated: string | null;
   error?: string;
 }
@@ -253,6 +255,8 @@ export interface NibeAutopilotConfig {
   hotWaterBoostEnabled: boolean;
   allowElpatronBoost: boolean;
   peakShavingEnabled: boolean;
+  preHeatEnabled: boolean;
+  blockElpatronOnPeak: boolean;
   minIndoorTemp: number;
   minDegreeMinutes: number;
   solarExportThresholdW: number;
@@ -265,11 +269,24 @@ export interface NibeAutopilotLogEntry {
   tone: 'good' | 'warn' | 'neutral';
 }
 
+export interface NibeAutopilotEvaluation {
+  verdict: 'Bra balans' | 'Kolla gradminuter' | 'Kolla komfort' | 'Passiv / samlar data';
+  verdictTone: 'good' | 'warn' | 'alert' | 'neutral';
+  indoorMin24h: number | null;
+  indoorMax24h: number | null;
+  minDegreeMinutes24h: number | null;
+  elpatronMinutes24h: number;
+  actionsLast24h: number;
+  estimatedSavingsSek7d: number;
+  summary: string;
+}
+
 export interface NibeAutopilotStatus {
   config: NibeAutopilotConfig;
   activeAction: string;
   lastEvaluatedAt: string | null;
   lastDecisionReason: string;
+  evaluation?: NibeAutopilotEvaluation;
   log: NibeAutopilotLogEntry[];
 }
 

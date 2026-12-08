@@ -276,6 +276,7 @@ async function buildLiveSnapshot(
     recentElpatronEvents: elpatronHist.recentElpatronEvents,
   };
   nibe.history = elpatronTracker.getHistory();
+  nibe.historyLong = elpatronTracker.getLongHistory();
 
   // Enrich Growatt inverter device with local ShineWiFi/Grott real-time watts if configured
   const mergedDevices = dataApiDevices.map((d) => {
@@ -461,7 +462,10 @@ async function buildLiveSnapshot(
     solarForecast,
     gridRewards,
     strategy,
-    autopilot: autopilotManager.getStatus(),
+    autopilot: autopilotManager.getStatus(
+      nibe.history ?? [],
+      elpatronHist.elpatronMinutesToday,
+    ),
     growattLocal,
     devices: mergedDevices,
   };
@@ -707,11 +711,18 @@ app.post('/api/nibe/control', async (req, res) => {
 
 // NIBE S735-4 Safe Autopilot routes (D3)
 app.get('/api/nibe/autopilot', (_req, res) => {
-  res.json(autopilotManager.getStatus());
+  res.json(
+    autopilotManager.getStatus(
+      elpatronTracker.getHistory(),
+      elpatronTracker.getSummary().elpatronMinutesToday,
+    ),
+  );
 });
 
 app.post('/api/nibe/autopilot', async (req, res) => {
-  const updated = autopilotManager.updateConfig(req.body ?? {});
+  const hist = elpatronTracker.getHistory();
+  const elpMins = elpatronTracker.getSummary().elpatronMinutesToday;
+  const updated = autopilotManager.updateConfig(req.body ?? {}, hist, elpMins);
   if (updated.config.enabled) {
     try {
       const snap = demoModeForced
@@ -722,7 +733,10 @@ app.post('/api/nibe/autopilot', async (req, res) => {
         modbusCfg: getModbusConfig(),
         nibe: snap.nibe,
         currentPrice: snap.prices.current,
+        upcomingPrices: [...snap.prices.today, ...snap.prices.tomorrow],
         live: snap.live.latest,
+        history24h: snap.nibe.history ?? [],
+        elpatronMinutes24h: snap.nibe.settings?.elpatronMinutesToday ?? 0,
       });
       res.json(evaluated);
       return;
@@ -743,7 +757,10 @@ app.post('/api/nibe/autopilot/evaluate', async (_req, res) => {
       modbusCfg: getModbusConfig(),
       nibe: snap.nibe,
       currentPrice: snap.prices.current,
+      upcomingPrices: [...snap.prices.today, ...snap.prices.tomorrow],
       live: snap.live.latest,
+      history24h: snap.nibe.history ?? [],
+      elpatronMinutes24h: snap.nibe.settings?.elpatronMinutesToday ?? 0,
     });
     res.json(evaluated);
   } catch (err) {
@@ -951,7 +968,10 @@ setInterval(async () => {
         modbusCfg: getModbusConfig(),
         nibe: snap.nibe,
         currentPrice: snap.prices.current,
+        upcomingPrices: [...snap.prices.today, ...snap.prices.tomorrow],
         live: snap.live.latest,
+        history24h: snap.nibe.history ?? [],
+        elpatronMinutes24h: snap.nibe.settings?.elpatronMinutesToday ?? 0,
       });
     }
   } catch {

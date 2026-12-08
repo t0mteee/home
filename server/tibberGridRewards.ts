@@ -49,6 +49,12 @@ interface PersistedGridRewardsHistory {
   currency: string;
   activeEvent: { startedAt: string; reason: string | null } | null;
   events: GridRewardEvent[];
+  monthlyTotals: Record<string, number>;
+}
+
+function getCurrentMonthKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
 export class TibberGridRewardsClient {
@@ -68,6 +74,7 @@ export class TibberGridRewardsClient {
     currency: 'SEK',
     activeEvent: null,
     events: [],
+    monthlyTotals: {},
   };
   private latest: TibberGridRewards;
 
@@ -89,6 +96,7 @@ export class TibberGridRewardsClient {
       currency: this.history.currency || 'SEK',
       flexDevices: [],
       events: this.getEventsList(),
+      monthlyHistory: this.getMonthlyHistory(),
       lastUpdated: null,
     };
   }
@@ -102,7 +110,11 @@ export class TibberGridRewardsClient {
         rewardAllTime: typeof parsed.rewardAllTime === 'number' ? parsed.rewardAllTime : null,
         currency: typeof parsed.currency === 'string' ? parsed.currency : 'SEK',
         activeEvent: parsed.activeEvent ?? null,
-        events: Array.isArray(parsed.events) ? parsed.events.slice(0, 20) : [],
+        events: Array.isArray(parsed.events) ? parsed.events.slice(0, 50) : [],
+        monthlyTotals:
+          parsed.monthlyTotals && typeof parsed.monthlyTotals === 'object'
+            ? parsed.monthlyTotals
+            : {},
       };
     } catch {
       // ignore
@@ -116,6 +128,20 @@ export class TibberGridRewardsClient {
     } catch {
       // ignore
     }
+  }
+
+  private getMonthlyHistory(): Array<{ monthKey: string; amount: number; currency: string }> {
+    const currency = this.history.currency || 'SEK';
+    return Object.entries(this.history.monthlyTotals)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, 12)
+      .map(([monthKey, amount]) => ({ monthKey, amount, currency }));
+  }
+
+  private recordMonthReward(amount: number) {
+    const rounded = Number(amount.toFixed(2));
+    this.history.rewardCurrentMonth = rounded;
+    this.history.monthlyTotals[getCurrentMonthKey()] = rounded;
   }
 
   private getEventsList(): GridRewardEvent[] {
@@ -132,7 +158,7 @@ export class TibberGridRewardsClient {
       });
     }
     out.push(...this.history.events);
-    return out.slice(0, 8);
+    return out.slice(0, 12);
   }
 
   private recordDeliveringState(delivering: boolean, reason: string | null) {
@@ -153,7 +179,7 @@ export class TibberGridRewardsClient {
           reason: this.history.activeEvent.reason || reason,
         },
         ...this.history.events,
-      ].slice(0, 20);
+      ].slice(0, 50);
       this.history.activeEvent = null;
       this.saveHistory();
     }
@@ -204,7 +230,11 @@ export class TibberGridRewardsClient {
   }
 
   getLatest(): TibberGridRewards {
-    return { ...this.latest, events: this.getEventsList() };
+    return {
+      ...this.latest,
+      events: this.getEventsList(),
+      monthlyHistory: this.getMonthlyHistory(),
+    };
   }
 
   async resetAndRefresh(): Promise<TibberGridRewards> {
@@ -242,6 +272,7 @@ export class TibberGridRewardsClient {
       currency: this.history.currency || 'SEK',
       flexDevices: [],
       events: this.getEventsList(),
+      monthlyHistory: this.getMonthlyHistory(),
       lastUpdated: null,
     };
     if (!configured) return this.getLatest();
@@ -326,6 +357,7 @@ export class TibberGridRewardsClient {
       return {
         ...this.latest,
         events: this.getEventsList(),
+        monthlyHistory: this.getMonthlyHistory(),
         error: `Väntar ut Tibbers hastighetsgräns (provar igen om ~${minsLeft} min).`,
       };
     }
@@ -410,7 +442,7 @@ export class TibberGridRewardsClient {
           const info = gr?.me?.home?.gridRewards;
           if (info) {
             if (typeof info.currentMonthReward === 'number') {
-              this.history.rewardCurrentMonth = Number(info.currentMonthReward.toFixed(2));
+              this.recordMonthReward(info.currentMonthReward);
             }
             if (typeof info.totalReward === 'number') {
               this.history.rewardAllTime = Number(info.totalReward.toFixed(2));
@@ -436,6 +468,7 @@ export class TibberGridRewardsClient {
         currency: this.history.currency || 'SEK',
         flexDevices: evNames.length ? evNames : this.latest.flexDevices,
         events: this.getEventsList(),
+        monthlyHistory: this.getMonthlyHistory(),
         lastUpdated: new Date().toISOString(),
         error: undefined,
       };
@@ -517,7 +550,7 @@ export class TibberGridRewardsClient {
             this.recordDeliveringState(delivering, reasonText);
 
             if (typeof st.rewardCurrentMonth === 'number') {
-              this.history.rewardCurrentMonth = Number(st.rewardCurrentMonth.toFixed(2));
+              this.recordMonthReward(st.rewardCurrentMonth);
               this.saveHistory();
             }
             if (typeof st.rewardAllTime === 'number') {
@@ -539,6 +572,7 @@ export class TibberGridRewardsClient {
               rewardAllTime: this.history.rewardAllTime,
               currency: this.history.currency || 'SEK',
               events: this.getEventsList(),
+              monthlyHistory: this.getMonthlyHistory(),
               lastUpdated: new Date().toISOString(),
               error: undefined,
             };

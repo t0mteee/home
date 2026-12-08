@@ -1946,6 +1946,146 @@ select {
   margin: 0;
 }
 
+/* Consolidated 4-Row Layout & Unified Cards */
+.hero-two-grid {
+  display: grid;
+  grid-template-columns: 1.12fr 0.88fr;
+  gap: 18px;
+}
+
+.live-hub-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.today-inline-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.today-inline-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 11px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  min-width: 84px;
+}
+
+.today-inline-cell span {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.today-inline-cell strong {
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.flow-canvas-compact {
+  height: 204px;
+}
+
+.sparkline-compact {
+  height: 44px;
+}
+
+/* Unified Current Price Strip inside PriceConsumptionChart */
+.price-now-strip {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+}
+
+.price-now-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.price-now-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.price-now-big {
+  font-size: 1.85rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.price-now-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.price-now-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.price-now-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.price-now-cell span {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.price-now-cell strong {
+  font-size: 0.84rem;
+  color: var(--ink);
+}
+
+/* NIBE 5-tile metric grid (with dedicated wireless sensor tile) */
+.nibe-metrics-grid.has-five {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.nibe-metric-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+/* Autopilot Evaluation Scorecard */
+.eval-scorecard {
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid {
@@ -1956,9 +2096,29 @@ select {
     grid-column: 1 / -1;
   }
 
+  .hero-two-grid,
   .secondary-grid,
   .equal-grid {
     grid-template-columns: 1fr;
+  }
+
+  .price-now-strip {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .price-now-meta {
+    grid-column: 1 / -1;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .price-now-cell:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+
+  .nibe-metrics-grid.has-five {
+    grid-template-columns: repeat(3, 1fr);
   }
 }
 
@@ -1972,7 +2132,13 @@ select {
     grid-template-columns: 1fr;
   }
 
-  .nibe-metrics-grid {
+  .price-now-strip {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .nibe-metrics-grid,
+  .nibe-metrics-grid.has-five {
     grid-template-columns: repeat(2, 1fr);
   }
 

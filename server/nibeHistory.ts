@@ -11,16 +11,29 @@ interface PersistedHistory {
     mode: string;
   } | null;
   events: NibeElpatronEvent[];
-  samples: NibeHistorySample[];
+  samples: NibeHistorySample[]; // High-res last 48h (every 2-5 min)
+  hourlySamples: NibeHistorySample[]; // Hourly rollups up to 30 days (720 points)
 }
 
-const MAX_EVENTS = 25;
-const MAX_SAMPLES = 360; // ~24h at 4-5 min resolution (or 12h at 2 min)
+const MAX_EVENTS = 40;
+const MAX_SAMPLES = 720; // ~48h at 4 min or 24h at 2 min
+const MAX_HOURLY_SAMPLES = 720; // 30 days * 24h
 const MIN_SAMPLE_GAP_MS = 2 * 60_000;
+
+function avgNullable(a: number | null, b: number | null): number | null {
+  if (a == null) return b;
+  if (b == null) return a;
+  return Number(((a + b) / 2).toFixed(1));
+}
 
 export class NibeElpatronTracker {
   private readonly filePath: string;
-  private state: PersistedHistory = { activeEvent: null, events: [], samples: [] };
+  private state: PersistedHistory = {
+    activeEvent: null,
+    events: [],
+    samples: [],
+    hourlySamples: [],
+  };
 
   constructor(dataDir: string) {
     this.filePath = path.join(dataDir, 'nibe-history.json');
@@ -35,10 +48,13 @@ export class NibeElpatronTracker {
           activeEvent: parsed?.activeEvent ?? null,
           events: Array.isArray(parsed?.events) ? parsed.events.slice(0, MAX_EVENTS) : [],
           samples: Array.isArray(parsed?.samples) ? parsed.samples.slice(-MAX_SAMPLES) : [],
+          hourlySamples: Array.isArray(parsed?.hourlySamples)
+            ? parsed.hourlySamples.slice(-MAX_HOURLY_SAMPLES)
+            : [],
         };
       }
     } catch {
-      this.state = { activeEvent: null, events: [], samples: [] };
+      this.state = { activeEvent: null, events: [], samples: [], hourlySamples: [] };
     }
   }
 
@@ -57,31 +73,63 @@ export class NibeElpatronTracker {
     const nowIso = new Date(now).toISOString();
     let dirty = false;
 
-    // 1. Append 24h telemetry sample if enough time elapsed (or first sample)
+    const sample: NibeHistorySample = {
+      t: nowIso,
+      compressorHz: nibe.compressorHz,
+      electricalAdditionKw: nibe.electricalAdditionKw,
+      degreeMinutes: nibe.degreeMinutes,
+      indoorTemp: nibe.indoorTemp,
+      outdoorTemp: nibe.outdoorTemp,
+      hotWaterTemp: nibe.hotWaterTemp,
+      supplyTemp: nibe.supplyTemp,
+      returnTemp: nibe.returnTemp,
+      indoorHumidity: nibe.indoorHumidity,
+    };
+
+    // 1. High-res 48h samples (min 2 min apart)
     const lastSample = this.state.samples[this.state.samples.length - 1];
     const lastSampleMs = lastSample ? Date.parse(lastSample.t) : 0;
     if (!lastSample || now - lastSampleMs >= MIN_SAMPLE_GAP_MS) {
-      this.state.samples.push({
-        t: nowIso,
-        compressorHz: nibe.compressorHz,
-        electricalAdditionKw: nibe.electricalAdditionKw,
-        degreeMinutes: nibe.degreeMinutes,
-        indoorTemp: nibe.indoorTemp,
-        outdoorTemp: nibe.outdoorTemp,
-        hotWaterTemp: nibe.hotWaterTemp,
-        supplyTemp: nibe.supplyTemp,
-        returnTemp: nibe.returnTemp,
-        indoorHumidity: nibe.indoorHumidity,
-      });
-      // Keep last 24h (and max MAX_SAMPLES)
-      const cutoff = now - 24 * 3600_000;
+      this.state.samples.push(sample);
+      const cutoff48h = now - 48 * 3600_000;
       this.state.samples = this.state.samples
-        .filter((s) => Date.parse(s.t) >= cutoff)
+        .filter((s) => Date.parse(s.t) >= cutoff48h)
         .slice(-MAX_SAMPLES);
       dirty = true;
     }
 
-    // 2. Track elpatron activation start/stop events
+    // 2. Hourly rollup for 7d / 30d charts
+    const hourDt = new Date(now);
+    hourDt.setMinutes(0, 0, 0);
+    const hourIso = hourDt.toISOString();
+    const lastHourly = this.state.hourlySamples[this.state.hourlySamples.length - 1];
+    if (!lastHourly || lastHourly.t !== hourIso) {
+      this.state.hourlySamples.push({ ...sample, t: hourIso });
+      const cutoff30d = now - 30 * 24 * 3600_000;
+      this.state.hourlySamples = this.state.hourlySamples
+        .filter((s) => Date.parse(s.t) >= cutoff30d)
+        .slice(-MAX_HOURLY_SAMPLES);
+      dirty = true;
+    } else if (dirty) {
+      // Smoothly update current hour's average + keep max elpatron kW & min degree minutes
+      lastHourly.compressorHz = avgNullable(lastHourly.compressorHz, sample.compressorHz);
+      lastHourly.electricalAdditionKw =
+        lastHourly.electricalAdditionKw != null && sample.electricalAdditionKw != null
+          ? Math.max(lastHourly.electricalAdditionKw, sample.electricalAdditionKw)
+          : (sample.electricalAdditionKw ?? lastHourly.electricalAdditionKw);
+      lastHourly.degreeMinutes =
+        lastHourly.degreeMinutes != null && sample.degreeMinutes != null
+          ? Math.min(lastHourly.degreeMinutes, sample.degreeMinutes)
+          : (sample.degreeMinutes ?? lastHourly.degreeMinutes);
+      lastHourly.indoorTemp = avgNullable(lastHourly.indoorTemp, sample.indoorTemp);
+      lastHourly.outdoorTemp = avgNullable(lastHourly.outdoorTemp, sample.outdoorTemp);
+      lastHourly.hotWaterTemp = avgNullable(lastHourly.hotWaterTemp, sample.hotWaterTemp);
+      lastHourly.supplyTemp = avgNullable(lastHourly.supplyTemp, sample.supplyTemp);
+      lastHourly.returnTemp = avgNullable(lastHourly.returnTemp, sample.returnTemp);
+      lastHourly.indoorHumidity = avgNullable(lastHourly.indoorHumidity, sample.indoorHumidity);
+    }
+
+    // 3. Track elpatron activation start/stop events
     if (nibe.electricalAdditionKw != null) {
       const kw = nibe.electricalAdditionKw;
       const isActive = kw > 0.05;
@@ -137,6 +185,10 @@ export class NibeElpatronTracker {
 
   getHistory(): NibeHistorySample[] {
     return [...this.state.samples];
+  }
+
+  getLongHistory(): NibeHistorySample[] {
+    return [...this.state.hourlySamples];
   }
 
   getSummary(): {

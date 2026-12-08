@@ -119,6 +119,19 @@ export function NibeCard({
   const hwDemand = nibe.settings?.hotWaterDemand ?? null;
   const tips = useMemo(() => buildNibeTips(nibe, currentPrice), [nibe, currentPrice]);
 
+  // Identify dedicated wireless sensor (e.g. "Trådlös": 20.1°C + 40% RF) vs main indoor sensor (e.g. "Entré": 21.5°C)
+  const wirelessSensor = useMemo(() => {
+    const list = nibe.roomSensors ?? [];
+    return (
+      list.find((s) => /trådlös|wireless|ths|rmu/i.test(s.name) || s.humidityPct != null) ?? null
+    );
+  }, [nibe.roomSensors]);
+
+  const primaryIndoorSensor = useMemo(() => {
+    const list = nibe.roomSensors ?? [];
+    return list.find((s) => s !== wirelessSensor) ?? null;
+  }, [nibe.roomSensors, wirelessSensor]);
+
   const sendControl = async (
     payload:
       | { type: 'hot_water'; hours: number }
@@ -161,10 +174,9 @@ export function NibeCard({
     }
   };
 
-  // Elpatron margin gauge calculation
   const startDm = nibe.settings?.startAdditionDm ?? -700;
   const curDm = nibe.degreeMinutes ?? 0;
-  const marginDm = nibe.settings?.marginToAdditionDm ?? Math.round(curDm - startDm);
+  const marginDm = nibe.settings?.marginToAdditionDm ?? Math.max(0, Math.round(curDm - startDm));
   const progressPct =
     startDm < 0
       ? Math.max(0, Math.min(100, Math.round((Math.abs(Math.min(0, curDm)) / Math.abs(startDm)) * 100)))
@@ -177,6 +189,8 @@ export function NibeCard({
       : nibe.source === 'myuplink'
         ? 'myUplink API v2'
         : 'Frånluftsvärmepump · Modbus TCP';
+
+  const evScore = autopilot.evaluation;
 
   return (
     <section className="panel" aria-label="NIBE S735-4 värmepump">
@@ -263,26 +277,47 @@ export function NibeCard({
       {activeTab === 'charts' && (
         <NibeHistoryChart
           samples={nibe.history ?? []}
+          longSamples={nibe.historyLong ?? []}
           startAdditionDm={startDm}
         />
       )}
 
       {activeTab === 'overview' && (
         <>
-          <div className="nibe-metrics-grid">
+          <div className={`nibe-metrics-grid ${wirelessSensor ? 'has-five' : ''}`}>
             <div className="nibe-metric">
-              <span className="nibe-metric-label">Innetemp</span>
-              <span className="nibe-metric-val">{formatTemp(nibe.indoorTemp)}</span>
-              {nibe.indoorHumidity != null && (
+              <span className="nibe-metric-label">
+                {primaryIndoorSensor ? primaryIndoorSensor.name : 'Innetemp'}
+              </span>
+              <span className="nibe-metric-val">
+                {formatTemp(primaryIndoorSensor?.tempC ?? nibe.indoorTemp)}
+              </span>
+              {!wirelessSensor && nibe.indoorHumidity != null && (
                 <span className="nibe-metric-sub">
                   <Droplets size={11} /> {nibe.indoorHumidity.toFixed(0)} % RF
                 </span>
               )}
             </div>
+
+            {/* Dedicated tile for wireless room sensor (temp + relative humidity) */}
+            {wirelessSensor && (
+              <div className="nibe-metric">
+                <span className="nibe-metric-label">{wirelessSensor.name}</span>
+                <span className="nibe-metric-val">{formatTemp(wirelessSensor.tempC)}</span>
+                {(wirelessSensor.humidityPct ?? nibe.indoorHumidity) != null && (
+                  <span className="nibe-metric-sub">
+                    <Droplets size={11} />{' '}
+                    {Math.round(wirelessSensor.humidityPct ?? nibe.indoorHumidity ?? 0)} % RF
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="nibe-metric">
               <span className="nibe-metric-label">Utetemp</span>
               <span className="nibe-metric-val">{formatTemp(nibe.outdoorTemp)}</span>
             </div>
+
             <div className="nibe-metric">
               <span className="nibe-metric-label">Varmvatten</span>
               <span className="nibe-metric-val good">{formatTemp(nibe.hotWaterTemp)}</span>
@@ -290,6 +325,7 @@ export function NibeCard({
                 <span className="nibe-metric-sub">{nibe.settings.hotWaterDemandLabel}</span>
               )}
             </div>
+
             <div className="nibe-metric">
               <span className="nibe-metric-label">Elpatron</span>
               <span className={`nibe-metric-val ${elpatronActive ? 'alert' : 'good'}`}>
@@ -303,7 +339,7 @@ export function NibeCard({
                 <span className="nibe-metric-sub">
                   {nibe.settings.elpatronMinutesToday > 0
                     ? `${nibe.settings.elpatronMinutesToday} min idag`
-                    : `${marginDm} GM marginal`}
+                    : `${marginDm} GM kvar`}
                 </span>
               )}
             </div>
@@ -333,19 +369,6 @@ export function NibeCard({
             </div>
           </div>
 
-          {nibe.roomSensors && nibe.roomSensors.length > 0 && (
-            <div className="room-sensors-strip" aria-label="Inomhusgivare">
-              {nibe.roomSensors.map((s) => (
-                <span className="device-pill" key={s.name}>
-                  {s.name}:{' '}
-                  {s.tempC != null ? `${s.tempC.toFixed(1).replace('.', ',')} °C` : '—'}
-                  {s.humidityPct != null ? ` · ${s.humidityPct} % RF` : ''}
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* Direct Modbus Controls */}
           {nibe.connected && nibe.writable && (
             <div className="nibe-control-stack">
               <div className="nibe-controls-row">
@@ -478,7 +501,6 @@ export function NibeCard({
 
       {activeTab === 'elpatron' && (
         <div className="nibe-subpanel">
-          {/* Elpatron Start Margin Bar */}
           <div className="elpatron-gauge-card">
             <div className="elpatron-gauge-top">
               <div>
@@ -503,7 +525,6 @@ export function NibeCard({
             </div>
           </div>
 
-          {/* Current NIBE Settings Grid */}
           <div className="settings-mini-grid">
             <div className="settings-mini-cell">
               <span>Start tillsats</span>
@@ -553,7 +574,6 @@ export function NibeCard({
             </div>
           )}
 
-          {/* Logged Elpatron Activations */}
           <div className="elpatron-events-box">
             <div className="elpatron-events-header">
               <span>Historik · Elpatron-starter (värme &amp; vatten)</span>
@@ -617,6 +637,39 @@ export function NibeCard({
             </button>
           </div>
 
+          {/* Autopilot Evaluation Scorecard (24h/7d KPIs) */}
+          {evScore && (
+            <div className="eval-scorecard">
+              <div className="elpatron-events-header">
+                <span>Utvärdering · Komfort &amp; besparing</span>
+                <span className={`tone-tag ${evScore.verdictTone}`}>{evScore.verdict}</span>
+              </div>
+              <div className="settings-mini-grid">
+                <div className="settings-mini-cell">
+                  <span>Inne 24h (min–max)</span>
+                  <strong className="mono">
+                    {evScore.indoorMin24h != null && evScore.indoorMax24h != null
+                      ? `${evScore.indoorMin24h.toFixed(1)}–${evScore.indoorMax24h.toFixed(1)}°`
+                      : '—'}
+                  </strong>
+                </div>
+                <div className="settings-mini-cell">
+                  <span>Lägsta GM (24h)</span>
+                  <strong className="mono">
+                    {evScore.minDegreeMinutes24h != null ? `${evScore.minDegreeMinutes24h} GM` : '—'}
+                  </strong>
+                </div>
+                <div className="settings-mini-cell">
+                  <span>Uppsk. besparing (7d)</span>
+                  <strong className="mono" style={{ color: 'var(--tone-good)' }}>
+                    ~{evScore.estimatedSavingsSek7d} kr
+                  </strong>
+                </div>
+              </div>
+              <span className="device-meta">{evScore.summary}</span>
+            </div>
+          )}
+
           <div className="autopilot-rules">
             <label className="check-row">
               <input
@@ -636,14 +689,14 @@ export function NibeCard({
             <label className="check-row">
               <input
                 type="checkbox"
-                checked={autopilot.config.allowElpatronBoost}
-                onChange={(e) => onUpdateAutopilot({ allowElpatronBoost: e.target.checked })}
+                checked={autopilot.config.preHeatEnabled}
+                onChange={(e) => onUpdateAutopilot({ preHeatEnabled: e.target.checked })}
               />
               <div>
-                <strong>Tillåt &quot;Extra varmvatten&quot; (reg 697 — kan använda elpatron)</strong>
+                <strong>Förvärmning före pristopp (+1 kurva vid lågpris/sol)</strong>
                 <span>
-                  Avstängd som standard. Slå bara på om du vill värma över 60 °C med elpatron vid
-                  extremt billiga nattpriser.
+                  Lagrar billig värme i huset 1–3h före en dyr pristopp så huset glider mjukare genom
+                  dyrtimmarna utan komforttapp.
                 </span>
               </div>
             </label>
@@ -660,6 +713,33 @@ export function NibeCard({
                   Sänker bara om innetemp ≥ {autopilot.config.minIndoorTemp} °C och gradminuter &gt;{' '}
                   {autopilot.config.minDegreeMinutes} GM (återställs automatiskt).
                 </span>
+              </div>
+            </label>
+
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={autopilot.config.blockElpatronOnPeak}
+                onChange={(e) => onUpdateAutopilot({ blockElpatronOnPeak: e.target.checked })}
+              />
+              <div>
+                <strong>Spärra elpatron vid högt elpris (Modbus AUX 2740=3)</strong>
+                <span>
+                  Blockerar direktel under dyra timmar så länge innetemp ≥ {autopilot.config.minIndoorTemp} °C
+                  och utetemp &gt; -10 °C (släpps direkt om det blir kallt).
+                </span>
+              </div>
+            </label>
+
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={autopilot.config.allowElpatronBoost}
+                onChange={(e) => onUpdateAutopilot({ allowElpatronBoost: e.target.checked })}
+              />
+              <div>
+                <strong>Tillåt &quot;Extra varmvatten&quot; (reg 697 — kan använda elpatron)</strong>
+                <span>Avstängd som standard. Slå bara på om du vill värma över 60 °C med elpatron.</span>
               </div>
             </label>
           </div>
@@ -711,7 +791,7 @@ export function NibeCard({
                 <span>Senaste autopilot-händelser</span>
               </div>
               <div className="elpatron-event-list">
-                {autopilot.log.slice(0, 3).map((entry) => (
+                {autopilot.log.slice(0, 4).map((entry) => (
                   <div className="elpatron-event-row" key={`${entry.timestamp}-${entry.action}`}>
                     <div>
                       <strong>{entry.action}</strong>

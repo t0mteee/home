@@ -221,10 +221,19 @@ export function EvChargingCard({
 
         {gridRewards.configured && (
           <div className="gr-history-block">
-            <span className="gr-history-title">Grid Rewards-historik (loggade tillfällen)</span>
+            <span className="gr-history-title">Grid Rewards-historik (sparas lokalt från och med nu)</span>
+            {gridRewards.monthlyHistory && gridRewards.monthlyHistory.length > 0 && (
+              <div className="device-pills" style={{ flexWrap: 'wrap' }}>
+                {gridRewards.monthlyHistory.slice(0, 6).map((m) => (
+                  <span className="device-pill" key={m.monthKey}>
+                    {m.monthKey}: +{m.amount.toFixed(0)} {m.currency}
+                  </span>
+                ))}
+              </div>
+            )}
             {gridRewards.events && gridRewards.events.length > 0 ? (
               <div className="elpatron-event-list">
-                {gridRewards.events.slice(0, 4).map((ev) => (
+                {gridRewards.events.slice(0, 5).map((ev) => (
                   <div className="elpatron-event-row" key={`${ev.startedAt}-${ev.durationMinutes}`}>
                     <div>
                       <strong>{ev.reason || 'Stödtjänst'}</strong>
@@ -241,8 +250,9 @@ export function EvChargingCard({
               </div>
             ) : (
               <span className="device-meta">
-                Tibber exponerar tyvärr inte äldre Grid Rewards-historik via API:t — panelen loggar
-                nu automatiskt varje nytt stödtjänst-tillfälle och månadsintäkt framåt.
+                Tibber exponerar tyvärr inte äldre historik retroaktivt via API:t — men panelen
+                sparar nu automatiskt alla nya stödtjänst-tillfällen och månadsintäkter permanent
+                på servern från och med idag.
               </span>
             )}
           </div>

@@ -349,7 +349,8 @@ export class TibberPulseManager {
     };
 
     this.latest = measurement;
-    this.history.push({ timestamp: measurement.timestamp, power: measurement.power });
+    const netPower = Math.round(measurement.power - (measurement.powerProduction ?? 0));
+    this.history.push({ timestamp: measurement.timestamp, power: netPower });
     if (this.history.length > MAX_HISTORY) {
       this.history.shift();
     }

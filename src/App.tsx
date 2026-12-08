@@ -7,18 +7,15 @@ import type {
   NibeAutopilotStatus,
   PowerSample,
 } from '../shared/types';
-import { CurrentPriceCard } from './components/CurrentPriceCard';
-import { EnergyFlowCard } from './components/EnergyFlowCard';
 import { EnergyStrategyCard } from './components/EnergyStrategyCard';
 import { EvChargingCard } from './components/EvChargingCard';
 import { Header } from './components/Header';
 import { HistorySummaryCard } from './components/HistorySummaryCard';
-import { LivePowerCard } from './components/LivePowerCard';
+import { LiveEnergyHubCard } from './components/LiveEnergyHubCard';
 import { NibeCard } from './components/NibeCard';
 import { PriceConsumptionChart } from './components/PriceConsumptionChart';
 import { SettingsDrawer, type SolarSettings } from './components/SettingsDrawer';
 import { SolarCard } from './components/SolarCard';
-import { TodayPlannerCard } from './components/TodayPlannerCard';
 import {
   aggregatePricesToHourly,
   findCheapestWindow,
@@ -184,8 +181,9 @@ export default function App() {
         lastSseAt = Date.now();
         const m = JSON.parse((evt as MessageEvent).data) as LiveMeasurement;
         setLiveLatest(m);
+        const netPower = Math.round(m.power - (m.powerProduction ?? 0));
         setLiveHistory((prev) => {
-          const next = [...prev, { timestamp: m.timestamp, power: m.power }];
+          const next = [...prev, { timestamp: m.timestamp, power: netPower }];
           return next.length > 90 ? next.slice(next.length - 90) : next;
         });
       } catch {
@@ -358,26 +356,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Row 1: Primary Live Instruments */}
-      <div className="hero-grid">
-        <LivePowerCard
+      {/* Row 1: Unified Live Power + Energy Flow + Today Totals | Smart Strategy + Planner */}
+      <div className="hero-two-grid">
+        <LiveEnergyHubCard
           latest={activeLive}
           history={liveHistory.length ? liveHistory : snapshot.live.history}
+          hourlyConsumption={snapshot.consumption.hourly}
           mainFuseAmps={effectiveFuse}
           pulseConnected={snapshot.status.tibberPulseConnected}
           isDemo={snapshot.status.mode === 'demo'}
+          nibe={snapshot.nibe}
+          inverters={inverters}
+          chargers={chargers}
         />
 
-        <CurrentPriceCard
-          current={snapshot.prices.current}
-          todayPrices={snapshot.prices.today}
-          tomorrowPrices={snapshot.prices.tomorrow}
-          priceUnit={priceUnit}
-        />
-
-        <TodayPlannerCard
-          latestLive={activeLive}
-          hourlyConsumption={snapshot.consumption.hourly}
+        <EnergyStrategyCard
+          strategy={snapshot.strategy}
           plannerHours={plannerHours}
           onChangePlannerHours={setPlannerHours}
           cheapestWindow={cheapestWindow}
@@ -385,20 +379,9 @@ export default function App() {
         />
       </div>
 
-      {/* Row 2: D2 Live Energy Flow + D1 Smart-AI Daily Strategy */}
-      <div className="equal-grid">
-        <EnergyFlowCard
-          live={activeLive}
-          nibe={snapshot.nibe}
-          inverters={inverters}
-          chargers={chargers}
-        />
-
-        <EnergyStrategyCard strategy={snapshot.strategy} />
-      </div>
-
-      {/* Row 3: Interactive 15-min / Hourly Spot Price & Consumption Chart */}
+      {/* Row 2: Unified Current Price + Interactive 15-min / Hourly Price & Consumption Chart */}
       <PriceConsumptionChart
+        current={snapshot.prices.current}
         todayPrices={snapshot.prices.today}
         tomorrowPrices={snapshot.prices.tomorrow}
         nativeResolution={snapshot.prices.resolution}

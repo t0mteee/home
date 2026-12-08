@@ -221,6 +221,10 @@ export function getDemoSnapshot(
     curveOffset: 0,
     moreHotWaterHours: 0,
     operatingMode: 'Uppvärmning',
+    roomSensors: [
+      { name: 'Entré', tempC: 21.5, humidityPct: null },
+      { name: 'Trådlös', tempC: 20.1, humidityPct: 40 },
+    ],
     settings: {
       startAdditionDm: -700,
       startAdditionSource: 'myuplink',
@@ -271,6 +275,24 @@ export function getDemoSnapshot(
         supplyTemp: Number((31.6 + wave * 1.8).toFixed(1)),
         returnTemp: Number((27.7 + wave * 1.4).toFixed(1)),
         indoorHumidity: Number((41.8 + wave * 1.2).toFixed(1)),
+      };
+    }),
+    historyLong: Array.from({ length: 168 }, (_, idx) => {
+      const sampleTime = new Date(now.getTime() - (167 - idx) * 3600_000);
+      const wave = Math.sin(idx * 0.26);
+      const dayWave = Math.cos(idx * 0.09);
+      const elp = idx % 48 === 14 ? 2.0 : 0;
+      return {
+        t: sampleTime.toISOString(),
+        compressorHz: Math.round(68 + wave * 20 + dayWave * 10),
+        electricalAdditionKw: elp,
+        degreeMinutes: Math.round(-410 + wave * 140 - (elp > 0 ? 180 : 0)),
+        indoorTemp: Number((21.1 + wave * 0.35).toFixed(1)),
+        outdoorTemp: Number((-0.8 + dayWave * 3.2).toFixed(1)),
+        hotWaterTemp: Number((52.2 + Math.sin(idx * 0.4) * 2.4).toFixed(1)),
+        supplyTemp: Number((31.4 + wave * 2.0).toFixed(1)),
+        returnTemp: Number((27.6 + wave * 1.6).toFixed(1)),
+        indoorHumidity: Number((41.0 + dayWave * 2.5).toFixed(1)),
       };
     }),
   };
@@ -378,6 +400,10 @@ export function getDemoSnapshot(
         durationMinutes: 30,
         reason: 'Överskott i nätet (belönad laddning)',
       },
+    ],
+    monthlyHistory: [
+      { monthKey: '2026-12', amount: 64.5, currency: 'SEK' },
+      { monthKey: '2026-11', amount: 118.0, currency: 'SEK' },
     ],
     lastUpdated: now.toISOString(),
   };

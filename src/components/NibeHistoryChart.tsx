@@ -4,10 +4,12 @@ import { formatTimeHM } from '../utils/format';
 
 interface NibeHistoryChartProps {
   samples: NibeHistorySample[];
+  longSamples?: NibeHistorySample[];
   startAdditionDm: number;
 }
 
 type ChartMode = 'power' | 'dm' | 'temps';
+type RangeWindow = '6h' | '24h' | '7d' | '30d';
 
 interface LineSeries {
   key: string;
@@ -18,15 +20,54 @@ interface LineSeries {
   values: Array<number | null>;
 }
 
-export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartProps) {
+const RANGE_MS: Record<RangeWindow, number> = {
+  '6h': 6 * 3600_000,
+  '24h': 24 * 3600_000,
+  '7d': 7 * 24 * 3600_000,
+  '30d': 30 * 24 * 3600_000,
+};
+
+function formatAxisLabel(iso: string, range: RangeWindow): string {
+  if (range === '6h' || range === '24h') return formatTimeHM(iso);
+  const d = new Date(iso);
+  return `${d.getDate()}/${d.getMonth() + 1}`;
+}
+
+export function NibeHistoryChart({
+  samples,
+  longSamples = [],
+  startAdditionDm,
+}: NibeHistoryChartProps) {
   const [mode, setMode] = useState<ChartMode>('power');
+  const [range, setRange] = useState<RangeWindow>('24h');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const activeSamples = useMemo(() => {
+    const cutoff = Date.now() - RANGE_MS[range];
+    const source =
+      range === '7d' || range === '30d'
+        ? longSamples.length >= 2
+          ? longSamples
+          : samples
+        : samples;
+    const filtered = source.filter((s) => Date.parse(s.t) >= cutoff);
+    return filtered.length >= 2 ? filtered : source;
+  }, [samples, longSamples, range]);
+
+  const spanDescription = useMemo(() => {
+    if (activeSamples.length < 2) return null;
+    const hrs =
+      (Date.parse(activeSamples[activeSamples.length - 1].t) - Date.parse(activeSamples[0].t)) /
+      3_600_000;
+    if (hrs < 1) return `${Math.max(1, Math.round(hrs * 60))} min loggat`;
+    if (hrs < 36) return `${hrs.toFixed(1).replace('.', ',')} h loggat`;
+    return `${(hrs / 24).toFixed(1).replace('.', ',')} dagar loggat`;
+  }, [activeSamples]);
 
   const { series, minVal, maxVal, refLine } = useMemo(() => {
     if (mode === 'power') {
-      const hzVals = samples.map((s) => s.compressorHz);
-      // Scale elpatron kW onto 0..120 axis (1 kW = 15 units so 6.5 kW ~= 98) or show Hz directly
-      const elpVals = samples.map((s) =>
+      const hzVals = activeSamples.map((s) => s.compressorHz);
+      const elpVals = activeSamples.map((s) =>
         s.electricalAdditionKw != null ? Number((s.electricalAdditionKw * 15).toFixed(1)) : null,
       );
       const all = [...hzVals, ...elpVals].filter((v): v is number => v != null);
@@ -50,7 +91,7 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
     }
 
     if (mode === 'dm') {
-      const dmVals = samples.map((s) => s.degreeMinutes);
+      const dmVals = activeSamples.map((s) => s.degreeMinutes);
       const valid = dmVals.filter((v): v is number => v != null);
       const min = Math.min(startAdditionDm - 60, ...(valid.length ? valid : [-700]));
       const max = Math.max(50, ...(valid.length ? valid : [0]));
@@ -71,11 +112,11 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
       };
     }
 
-    const hw = samples.map((s) => s.hotWaterTemp);
-    const sup = samples.map((s) => s.supplyTemp);
-    const ret = samples.map((s) => s.returnTemp);
-    const ind = samples.map((s) => s.indoorTemp);
-    const out = samples.map((s) => s.outdoorTemp);
+    const hw = activeSamples.map((s) => s.hotWaterTemp);
+    const sup = activeSamples.map((s) => s.supplyTemp);
+    const ret = activeSamples.map((s) => s.returnTemp);
+    const ind = activeSamples.map((s) => s.indoorTemp);
+    const out = activeSamples.map((s) => s.outdoorTemp);
     const all = [...hw, ...sup, ...ret, ...ind, ...out].filter((v): v is number => v != null);
     const min = all.length ? Math.floor((Math.min(...all) - 2) / 5) * 5 : -5;
     const max = all.length ? Math.ceil((Math.max(...all) + 2) / 5) * 5 : 60;
@@ -91,16 +132,16 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
       maxVal: Math.max(min + 10, max),
       refLine: null,
     };
-  }, [samples, mode, startAdditionDm]);
+  }, [activeSamples, mode, startAdditionDm]);
 
-  if (samples.length < 2) {
+  if (activeSamples.length < 2) {
     return (
       <div className="nibe-chart-empty">
         <strong>Samlar historik från din NIBE S735-4…</strong>
         <p>
-          Panelen loggar kompressor, elpatron, gradminuter och temperaturer var 2:a minut i bakgrunden
-          (sparas i <code>.data/nibe-history.json</code>). Kom tillbaka om några minuter så ritas
-          dygnsgraferna upp här!
+          Panelen loggar kompressor, elpatron, gradminuter och temperaturer var 2:a minut (48h) samt
+          timsnitt i 30 dagar i <code>.data/nibe-history.json</code>. Grafen fylls på automatiskt
+          under dagen och över veckorna!
         </p>
       </div>
     );
@@ -116,7 +157,7 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
   const plotH = vbH - padT - padB;
   const span = Math.max(1, maxVal - minVal);
 
-  const toX = (idx: number) => padL + (idx / Math.max(1, samples.length - 1)) * plotW;
+  const toX = (idx: number) => padL + (idx / Math.max(1, activeSamples.length - 1)) * plotW;
   const toY = (val: number) => padT + plotH - ((val - minVal) / span) * plotH;
 
   const yTicks = [0, 0.33, 0.67, 1].map((r) => {
@@ -124,8 +165,14 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
     return { val, y: toY(val) };
   });
 
-  const xTickIdxs = [0, Math.floor((samples.length - 1) / 3), Math.floor(((samples.length - 1) * 2) / 3), samples.length - 1];
-  const hovered = hoverIdx != null ? samples[hoverIdx] : samples[samples.length - 1];
+  const xTickIdxs = [
+    0,
+    Math.floor((activeSamples.length - 1) / 3),
+    Math.floor(((activeSamples.length - 1) * 2) / 3),
+    activeSamples.length - 1,
+  ];
+  const safeHoverIdx = hoverIdx != null ? Math.min(hoverIdx, activeSamples.length - 1) : null;
+  const hovered = safeHoverIdx != null ? activeSamples[safeHoverIdx] : activeSamples[activeSamples.length - 1];
 
   return (
     <div className="nibe-chart-box">
@@ -154,13 +201,29 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
           </button>
         </div>
 
-        <span className="device-meta mono">
-          {formatTimeHM(hovered.t)} · {samples.length} pkt
-        </span>
+        <div className="segmented" role="group" aria-label="Tidsintervall">
+          {(['6h', '24h', '7d', '30d'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={range === r ? 'active' : ''}
+              onClick={() => {
+                setRange(r);
+                setHoverIdx(null);
+              }}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Live / hovered numeric readout strip */}
       <div className="nibe-chart-readout">
+        <span className="mono" style={{ color: 'var(--ink-muted)' }}>
+          {formatAxisLabel(hovered.t, range)}
+          {range === '7d' || range === '30d' ? ` ${formatTimeHM(hovered.t)}` : ''}
+        </span>
         {mode === 'power' && (
           <>
             <span>
@@ -219,6 +282,11 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
             </span>
           </>
         )}
+        {spanDescription && (
+          <span className="device-meta mono" style={{ marginLeft: 'auto' }}>
+            {spanDescription}
+          </span>
+        )}
       </div>
 
       <svg
@@ -229,10 +297,9 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
           const rect = e.currentTarget.getBoundingClientRect();
           const relX = ((e.clientX - rect.left) / rect.width) * vbW;
           const norm = Math.max(0, Math.min(1, (relX - padL) / plotW));
-          setHoverIdx(Math.round(norm * (samples.length - 1)));
+          setHoverIdx(Math.round(norm * (activeSamples.length - 1)));
         }}
       >
-        {/* Y-axis grid & labels */}
         {yTicks.map((tick) => (
           <g key={tick.val}>
             <line
@@ -256,7 +323,6 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
           </g>
         ))}
 
-        {/* Optional threshold line (e.g. -700 GM start addition) */}
         {refLine && refLine.value >= minVal && refLine.value <= maxVal && (
           <g>
             <line
@@ -281,7 +347,6 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
           </g>
         )}
 
-        {/* Series paths */}
         {series.map((s) => {
           const segments: string[] = [];
           let started = false;
@@ -310,12 +375,11 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
           );
         })}
 
-        {/* Hover crosshair */}
-        {hoverIdx != null && (
+        {safeHoverIdx != null && (
           <line
-            x1={toX(hoverIdx)}
+            x1={toX(safeHoverIdx)}
             y1={padT}
-            x2={toX(hoverIdx)}
+            x2={toX(safeHoverIdx)}
             y2={padT + plotH}
             stroke="var(--ink-muted)"
             strokeWidth="1"
@@ -323,18 +387,17 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
           />
         )}
 
-        {/* X-axis timestamps */}
         {Array.from(new Set(xTickIdxs)).map((idx) => (
           <text
             key={idx}
             x={toX(idx)}
             y={vbH - 6}
-            textAnchor={idx === 0 ? 'start' : idx === samples.length - 1 ? 'end' : 'middle'}
+            textAnchor={idx === 0 ? 'start' : idx === activeSamples.length - 1 ? 'end' : 'middle'}
             fill="var(--ink-muted)"
             fontSize="10"
             fontFamily="var(--font-mono)"
           >
-            {formatTimeHM(samples[idx].t)}
+            {formatAxisLabel(activeSamples[idx].t, range)}
           </text>
         ))}
       </svg>
@@ -342,14 +405,7 @@ export function NibeHistoryChart({ samples, startAdditionDm }: NibeHistoryChartP
       <div className="nibe-chart-legend">
         {series.map((s) => (
           <span className="legend-item" key={s.key}>
-            <span
-              className="legend-swatch"
-              style={{
-                background: s.color,
-                height: 2.5,
-                borderRadius: 2,
-              }}
-            />
+            <span className="legend-swatch" style={{ background: s.color, height: 2.5, borderRadius: 2 }} />
             {s.label}
           </span>
         ))}
