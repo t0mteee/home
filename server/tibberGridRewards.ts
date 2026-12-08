@@ -72,6 +72,38 @@ export class TibberGridRewardsClient {
     return { ...this.latest };
   }
 
+  async resetAndRefresh(): Promise<TibberGridRewards> {
+    this.jwt = null;
+    this.jwtFetchedAt = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    const configured = this.isConfigured();
+    this.latest = {
+      configured,
+      connected: false,
+      delivering: false,
+      state: configured ? 'Ansluter…' : 'Ej konfigurerad',
+      stateReason: null,
+      rewardCurrentMonth: null,
+      rewardAllTime: null,
+      currency: 'SEK',
+      flexDevices: [],
+      lastUpdated: null,
+    };
+    if (!configured) return this.getLatest();
+    return this.refresh(true);
+  }
+
   private async login(): Promise<string> {
     if (this.jwt && Date.now() - this.jwtFetchedAt < 45 * 60_000) {
       return this.jwt;

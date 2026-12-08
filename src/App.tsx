@@ -473,6 +473,7 @@ export default function App() {
         onSwitchMode={handleSwitchMode}
         onDisconnectOauth={handleDisconnectOauth}
         onDisconnectMyUplink={handleDisconnectMyUplink}
+        onSettingsSaved={() => fetchOverview(true)}
       />
     </main>
   );

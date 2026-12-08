@@ -7,7 +7,7 @@ import type {
   NibeSettingsOverview,
   NibeTelemetry,
 } from '../shared/types.js';
-import { loadConfig } from './config.js';
+import { getSanitizedConfigForUi, loadConfig, saveConfigOverrides } from './config.js';
 import { getDemoSnapshot, nextDemoLiveMeasurement } from './demoData.js';
 import { fetchGrowattLocal } from './growattLocal.js';
 import { MyUplinkClient } from './myUplink.js';
@@ -398,6 +398,44 @@ app.get('/api/health', (_req, res) => {
     growattLocalConfigured: Boolean(config.growattGrottUrl),
     autopilotEnabled: autopilotManager.getStatus().config.enabled,
   });
+});
+
+// In-browser server settings editor (persisted locally to .data/settings.json, mode 0600)
+app.get('/api/settings', (_req, res) => {
+  res.json(getSanitizedConfigForUi(config));
+});
+
+app.post('/api/settings', async (req, res) => {
+  try {
+    const prevAppEmail = config.tibberAppEmail;
+    const prevAppPass = config.tibberAppPassword;
+    const prevToken = config.tibberAccessToken;
+
+    const reloaded = saveConfigOverrides(config.dataDir, req.body ?? {});
+    // Mutate shared config reference in place so all clients see changes immediately
+    Object.assign(config, reloaded);
+    clearTibberGraphqlCache();
+
+    // If user just added a Tibber token while in demo mode, auto-switch to live mode
+    if (!prevToken && config.tibberAccessToken) {
+      demoModeForced = false;
+    }
+
+    // Reconnect Grid Rewards if app credentials changed
+    if (prevAppEmail !== config.tibberAppEmail || prevAppPass !== config.tibberAppPassword) {
+      gridRewardsClient.resetAndRefresh().catch(() => {});
+    }
+
+    res.json({
+      ok: true,
+      settings: getSanitizedConfigForUi(config),
+    });
+  } catch (err) {
+    res.status(400).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Kunde inte spara inställningar.',
+    });
+  }
 });
 
 app.get('/api/debug/devices', async (_req, res) => {

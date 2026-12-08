@@ -1,5 +1,6 @@
-import { Link2, Unlink, X } from 'lucide-react';
-import type { IntegrationStatus } from '../../shared/types';
+import { CheckCircle2, KeyRound, Link2, Save, SlidersHorizontal, Unlink, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { IntegrationStatus, UiSettingsPayload, UiSettingsUpdate } from '../../shared/types';
 import type { PriceUnitMode } from '../utils/format';
 
 export interface SolarSettings {
@@ -23,7 +24,10 @@ interface SettingsDrawerProps {
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onDisconnectOauth: () => void;
   onDisconnectMyUplink: () => void;
+  onSettingsSaved: () => void;
 }
+
+type DrawerTab = 'general' | 'keys';
 
 export function SettingsDrawer({
   open,
@@ -38,8 +42,127 @@ export function SettingsDrawer({
   onSwitchMode,
   onDisconnectOauth,
   onDisconnectMyUplink,
+  onSettingsSaved,
 }: SettingsDrawerProps) {
+  const [tab, setTab] = useState<DrawerTab>('general');
+  const [serverSettings, setServerSettings] = useState<UiSettingsPayload | null>(null);
+  const [loadingKeys, setLoadingKeys] = useState(false);
+  const [savingKeys, setSavingKeys] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ tone: 'good' | 'warn'; text: string } | null>(
+    null,
+  );
+
+  // Editable form fields (write-only secrets start empty so existing ones are preserved unless typed)
+  const [tibberAccessToken, setTibberAccessToken] = useState('');
+  const [tibberHomeId, setTibberHomeId] = useState('');
+  const [tibberClientId, setTibberClientId] = useState('');
+  const [tibberClientSecret, setTibberClientSecret] = useState('');
+  const [tibberRedirectUri, setTibberRedirectUri] = useState('');
+  const [tibberAppEmail, setTibberAppEmail] = useState('');
+  const [tibberAppPassword, setTibberAppPassword] = useState('');
+  const [nibeModbusHost, setNibeModbusHost] = useState('');
+  const [nibeModbusPort, setNibeModbusPort] = useState('502');
+  const [nibeStartAdditionDm, setNibeStartAdditionDm] = useState('');
+  const [myUplinkClientId, setMyUplinkClientId] = useState('');
+  const [myUplinkClientSecret, setMyUplinkClientSecret] = useState('');
+  const [myUplinkRedirectUri, setMyUplinkRedirectUri] = useState('');
+  const [solarLocationLabel, setSolarLocationLabel] = useState('Fjärås');
+  const [solarLat, setSolarLat] = useState('57.4591');
+  const [solarLon, setSolarLon] = useState('12.1751');
+  const [growattGrottUrl, setGrowattGrottUrl] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setLoadingKeys(true);
+    setSaveFeedback(null);
+    fetch('/api/settings')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+      .then((data: UiSettingsPayload) => {
+        setServerSettings(data);
+        setTibberHomeId(data.tibberHomeId);
+        setTibberClientId(data.tibberClientId);
+        setTibberRedirectUri(data.tibberRedirectUri);
+        setTibberAppEmail(data.tibberAppEmail);
+        setNibeModbusHost(data.nibeModbusHost);
+        setNibeModbusPort(String(data.nibeModbusPort));
+        setNibeStartAdditionDm(data.nibeStartAdditionDm != null ? String(data.nibeStartAdditionDm) : '');
+        setMyUplinkClientId(data.myUplinkClientId);
+        setMyUplinkRedirectUri(data.myUplinkRedirectUri);
+        setSolarLocationLabel(data.solarLocationLabel);
+        setSolarLat(String(data.solarLat));
+        setSolarLon(String(data.solarLon));
+        setGrowattGrottUrl(data.growattGrottUrl);
+        // Always clear secret inputs on fresh load
+        setTibberAccessToken('');
+        setTibberClientSecret('');
+        setTibberAppPassword('');
+        setMyUplinkClientSecret('');
+      })
+      .catch(() => {
+        // non-fatal
+      })
+      .finally(() => setLoadingKeys(false));
+  }, [open]);
+
   if (!open) return null;
+
+  const handleSaveKeys = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingKeys(true);
+    setSaveFeedback(null);
+
+    const payload: UiSettingsUpdate = {
+      tibberHomeId,
+      tibberClientId,
+      tibberRedirectUri,
+      tibberAppEmail,
+      nibeModbusHost,
+      nibeModbusPort: Number(nibeModbusPort) || 502,
+      nibeStartAdditionDm: nibeStartAdditionDm.trim() ? Math.round(Number(nibeStartAdditionDm)) : null,
+      myUplinkClientId,
+      myUplinkRedirectUri,
+      solarLocationLabel: solarLocationLabel.trim() || 'Fjärås',
+      solarLat: Number(solarLat) || 57.4591,
+      solarLon: Number(solarLon) || 12.1751,
+      growattGrottUrl,
+    };
+
+    if (tibberAccessToken.trim()) payload.tibberAccessToken = tibberAccessToken.trim();
+    if (tibberClientSecret.trim()) payload.tibberClientSecret = tibberClientSecret.trim();
+    if (tibberAppPassword.trim()) payload.tibberAppPassword = tibberAppPassword.trim();
+    if (myUplinkClientSecret.trim()) payload.myUplinkClientSecret = myUplinkClientSecret.trim();
+
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json()) as {
+        ok: boolean;
+        settings?: UiSettingsPayload;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setSaveFeedback({ tone: 'warn', text: json.error || 'Kunde inte spara inställningar.' });
+      } else {
+        if (json.settings) setServerSettings(json.settings);
+        setTibberAccessToken('');
+        setTibberClientSecret('');
+        setTibberAppPassword('');
+        setMyUplinkClientSecret('');
+        setSaveFeedback({
+          tone: 'good',
+          text: 'Sparat i .data/settings.json och aktiverat direkt — ingen omstart krävs!',
+        });
+        onSettingsSaved();
+      }
+    } catch {
+      setSaveFeedback({ tone: 'warn', text: 'Nätverksfel vid sparning.' });
+    } finally {
+      setSavingKeys(false);
+    }
+  };
 
   return (
     <div
@@ -49,7 +172,7 @@ export function SettingsDrawer({
       aria-modal="true"
       aria-label="Inställningar"
     >
-      <div className="drawer" onClick={(e) => e.stopPropagation()}>
+      <div className="drawer drawer-wide" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-header">
           <h2>Inställningar &amp; kopplingar</h2>
           <button
@@ -63,240 +186,550 @@ export function SettingsDrawer({
           </button>
         </div>
 
-        <div className="drawer-section">
-          <h3>Visning &amp; el</h3>
+        <div className="segmented drawer-tabs" role="tablist" aria-label="Inställningsflikar">
+          <button
+            id="tab-settings-general"
+            type="button"
+            role="tab"
+            aria-selected={tab === 'general'}
+            className={tab === 'general' ? 'active' : ''}
+            onClick={() => setTab('general')}
+          >
+            <SlidersHorizontal size={13} />
+            Visning &amp; status
+          </button>
+          <button
+            id="tab-settings-keys"
+            type="button"
+            role="tab"
+            aria-selected={tab === 'keys'}
+            className={tab === 'keys' ? 'active' : ''}
+            onClick={() => setTab('keys')}
+          >
+            <KeyRound size={13} />
+            API-nycklar &amp; konton
+          </button>
+        </div>
 
-          <div className="field-row">
-            <label htmlFor="select-price-unit">Prisenhet</label>
-            <div className="segmented" id="select-price-unit">
+        {tab === 'general' && (
+          <>
+            <div className="drawer-section">
+              <h3>Visning &amp; el</h3>
+
+              <div className="field-row">
+                <label htmlFor="select-price-unit">Prisenhet</label>
+                <div className="segmented" id="select-price-unit">
+                  <button
+                    type="button"
+                    className={priceUnit === 'sek' ? 'active' : ''}
+                    onClick={() => onChangePriceUnit('sek')}
+                  >
+                    kr/kWh
+                  </button>
+                  <button
+                    type="button"
+                    className={priceUnit === 'ore' ? 'active' : ''}
+                    onClick={() => onChangePriceUnit('ore')}
+                  >
+                    öre/kWh
+                  </button>
+                </div>
+              </div>
+
+              <div className="field-row">
+                <label htmlFor="input-fuse">Huvudsäkring (A)</label>
+                <input
+                  id="input-fuse"
+                  className="field-input"
+                  type="number"
+                  min={10}
+                  max={63}
+                  step={1}
+                  value={mainFuseAmps}
+                  onChange={(e) => onChangeMainFuseAmps(Math.max(10, Number(e.target.value) || 16))}
+                />
+              </div>
+            </div>
+
+            <div className="drawer-section">
+              <h3>Solprognos (Fjärås · Open-Meteo)</h3>
+              <div className="field-row">
+                <label htmlFor="input-solar-kwp">Installerad effekt (kWp)</label>
+                <input
+                  id="input-solar-kwp"
+                  className="field-input"
+                  type="number"
+                  min={0.5}
+                  max={30}
+                  step={0.1}
+                  value={solarSettings.kwp}
+                  onChange={(e) =>
+                    onChangeSolarSettings({
+                      ...solarSettings,
+                      kwp: Math.max(0.5, Number(e.target.value) || 4.0),
+                    })
+                  }
+                />
+              </div>
+              <div className="field-row">
+                <label htmlFor="input-solar-tilt">Taklutning (°)</label>
+                <input
+                  id="input-solar-tilt"
+                  className="field-input"
+                  type="number"
+                  min={0}
+                  max={90}
+                  step={1}
+                  value={solarSettings.tilt}
+                  onChange={(e) =>
+                    onChangeSolarSettings({
+                      ...solarSettings,
+                      tilt: Math.max(0, Math.min(90, Number(e.target.value) || 30)),
+                    })
+                  }
+                />
+              </div>
+              <div className="field-row">
+                <label htmlFor="input-solar-az">Väderstreck (0=S, -90=Ö, 90=V)</label>
+                <input
+                  id="input-solar-az"
+                  className="field-input"
+                  type="number"
+                  min={-180}
+                  max={180}
+                  step={5}
+                  value={solarSettings.azimuth}
+                  onChange={(e) =>
+                    onChangeSolarSettings({
+                      ...solarSettings,
+                      azimuth: Math.max(-180, Math.min(180, Number(e.target.value) || 0)),
+                    })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="drawer-section">
+              <h3>Datakälla</h3>
+              <div className="field-row">
+                <span>Läge</span>
+                <div className="segmented">
+                  <button
+                    id="btn-mode-live"
+                    type="button"
+                    className={status.mode === 'live' ? 'active' : ''}
+                    onClick={() => onSwitchMode('live')}
+                  >
+                    Live API
+                  </button>
+                  <button
+                    id="btn-mode-demo"
+                    type="button"
+                    className={status.mode === 'demo' ? 'active' : ''}
+                    onClick={() => onSwitchMode('demo')}
+                  >
+                    Demo
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="drawer-section">
+              <h3>Integrationer</h3>
+
+              <div className="integration-row">
+                <span>Tibber GraphQL (priser &amp; historik)</span>
+                <span className={`tone-tag ${status.tibberGraphqlConnected ? 'good' : 'neutral'}`}>
+                  {status.tibberGraphqlConnected
+                    ? 'Ansluten'
+                    : status.tibberGraphqlConfigured
+                      ? 'Konfigurerad'
+                      : 'Ej angiven'}
+                </span>
+              </div>
+
+              <div className="integration-row">
+                <span>Tibber Pulse (live WebSocket)</span>
+                <span
+                  className={`tone-tag ${
+                    status.tibberPulseConnected && status.tibberPulseMessages > 0
+                      ? 'good'
+                      : status.tibberPulseConnected
+                        ? 'warn'
+                        : 'neutral'
+                  }`}
+                >
+                  {status.tibberPulseConnected && status.tibberPulseMessages > 0
+                    ? `Strömmar (${status.tibberPulseMessages})`
+                    : status.tibberPulseConnected
+                      ? 'Ansluten (0 värden)'
+                      : 'Ej aktiv'}
+                </span>
+              </div>
+
+              <div className="integration-row">
+                <span>Tibber Data API (OAuth2)</span>
+                {status.tibberDataApiConnected ? (
+                  <button type="button" className="icon-btn" onClick={onDisconnectOauth}>
+                    <Unlink size={14} />
+                    Koppla från
+                  </button>
+                ) : status.tibberDataApiConfigured ? (
+                  <a
+                    href="/api/auth/tibber/login"
+                    className="icon-btn is-primary"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Link2 size={14} />
+                    Logga in
+                  </a>
+                ) : (
+                  <button type="button" className="icon-btn" onClick={() => setTab('keys')}>
+                    Konfigurera
+                  </button>
+                )}
+              </div>
+
+              <div className="integration-row">
+                <span>Tibber Grid Rewards (App-API)</span>
+                {status.tibberAppConnected ? (
+                  <span className="tone-tag good">Ansluten</span>
+                ) : (
+                  <button type="button" className="icon-btn" onClick={() => setTab('keys')}>
+                    {status.tibberAppConfigured ? 'Ändra login' : 'Konfigurera'}
+                  </button>
+                )}
+              </div>
+
+              <div className="integration-row">
+                <span>NIBE S735-4 lokal Modbus TCP</span>
+                <span className={`tone-tag ${status.nibeModbusConnected ? 'good' : 'neutral'}`}>
+                  {status.nibeModbusConnected
+                    ? 'Ansluten'
+                    : status.nibeModbusConfigured
+                      ? 'Ingen kontakt'
+                      : 'Valfri'}
+                </span>
+              </div>
+
+              <div className="integration-row">
+                <span>myUplink API v2 (fukt &amp; elpatron)</span>
+                {status.myUplinkConnected ? (
+                  <button type="button" className="icon-btn" onClick={onDisconnectMyUplink}>
+                    <Unlink size={14} />
+                    Koppla från
+                  </button>
+                ) : status.myUplinkConfigured ? (
+                  <a
+                    id="btn-myuplink-login"
+                    href="/api/auth/myuplink/login"
+                    className="icon-btn is-primary"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Link2 size={14} />
+                    Logga in
+                  </a>
+                ) : (
+                  <button type="button" className="icon-btn" onClick={() => setTab('keys')}>
+                    Konfigurera
+                  </button>
+                )}
+              </div>
+
+              <div className="integration-row">
+                <span>Growatt ShineWiFi / Grott</span>
+                <span className={`tone-tag ${status.growattLocalConnected ? 'good' : 'neutral'}`}>
+                  {status.growattLocalConnected
+                    ? 'Lokal live'
+                    : status.growattLocalConfigured
+                      ? 'Ingen kontakt'
+                      : 'Valfri'}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'keys' && (
+          <form className="keys-form" onSubmit={handleSaveKeys}>
+            <div className="subtle-hint" style={{ marginTop: -4 }}>
+              <span>
+                Sparade värden lagras bara lokalt på din server i <code>.data/settings.json</code>{' '}
+                (laddas aldrig upp till GitHub). Lösenord och nycklar som redan finns i{' '}
+                <code>.env.local</code> ligger kvar om du lämnar fälten tomma.
+              </span>
+            </div>
+
+            {saveFeedback && (
+              <div className={`inline-note ${saveFeedback.tone}`}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {saveFeedback.tone === 'good' && <CheckCircle2 size={14} />}
+                  {saveFeedback.text}
+                </span>
+              </div>
+            )}
+
+            <div className="drawer-section">
+              <h3>Tibber Grid Rewards (App-inloggning)</h3>
+              <label className="stack-field">
+                <span>Tibber App E-post</span>
+                <input
+                  id="input-tibber-app-email"
+                  className="field-input-full"
+                  type="email"
+                  autoComplete="off"
+                  placeholder="din@epost.se"
+                  value={tibberAppEmail}
+                  onChange={(e) => setTibberAppEmail(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>
+                  Tibber App Lösenord{' '}
+                  {serverSettings?.hasTibberAppPassword && (
+                    <em className="saved-pill">Sparat</em>
+                  )}
+                </span>
+                <input
+                  id="input-tibber-app-password"
+                  className="field-input-full"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={
+                    serverSettings?.hasTibberAppPassword
+                      ? '•••••••• (lämna tomt för att behålla)'
+                      : 'Lösenord till Tibber-appen'
+                  }
+                  value={tibberAppPassword}
+                  onChange={(e) => setTibberAppPassword(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="drawer-section">
+              <h3>myUplink API v2 (NIBE fukt &amp; elpatron)</h3>
+              <label className="stack-field">
+                <span>myUplink Client ID (från dev.myuplink.com)</span>
+                <input
+                  id="input-myuplink-id"
+                  className="field-input-full"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="Klistra in Client ID"
+                  value={myUplinkClientId}
+                  onChange={(e) => setMyUplinkClientId(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>
+                  myUplink Client Secret{' '}
+                  {serverSettings?.hasMyUplinkClientSecret && (
+                    <em className="saved-pill">Sparad</em>
+                  )}
+                </span>
+                <input
+                  id="input-myuplink-secret"
+                  className="field-input-full"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={
+                    serverSettings?.hasMyUplinkClientSecret
+                      ? '•••••••• (lämna tomt för att behålla)'
+                      : 'Klistra in Client Secret'
+                  }
+                  value={myUplinkClientSecret}
+                  onChange={(e) => setMyUplinkClientSecret(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>myUplink Callback / Redirect URI</span>
+                <input
+                  className="field-input-full"
+                  type="text"
+                  value={myUplinkRedirectUri}
+                  onChange={(e) => setMyUplinkRedirectUri(e.target.value)}
+                />
+              </label>
+              {status.myUplinkConfigured && !status.myUplinkConnected && (
+                <a
+                  href="/api/auth/myuplink/login"
+                  className="icon-btn is-primary"
+                  style={{ textDecoration: 'none', justifyContent: 'center' }}
+                >
+                  <Link2 size={14} />
+                  Logga in och koppla myUplink nu
+                </a>
+              )}
+            </div>
+
+            <div className="drawer-section">
+              <h3>NIBE S735-4 (Lokal Modbus TCP)</h3>
+              <div className="two-col-fields">
+                <label className="stack-field">
+                  <span>NIBE IP-adress</span>
+                  <input
+                    id="input-nibe-host"
+                    className="field-input-full"
+                    type="text"
+                    placeholder="192.168.1.xxx"
+                    value={nibeModbusHost}
+                    onChange={(e) => setNibeModbusHost(e.target.value)}
+                  />
+                </label>
+                <label className="stack-field">
+                  <span>Port</span>
+                  <input
+                    className="field-input-full"
+                    type="number"
+                    value={nibeModbusPort}
+                    onChange={(e) => setNibeModbusPort(e.target.value)}
+                  />
+                </label>
+              </div>
+              <label className="stack-field">
+                <span>Start tillsats / elpatron (GM, valfritt)</span>
+                <input
+                  className="field-input-full"
+                  type="number"
+                  placeholder="-700 (standard om myUplink ej skickar)"
+                  value={nibeStartAdditionDm}
+                  onChange={(e) => setNibeStartAdditionDm(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="drawer-section">
+              <h3>Tibber GraphQL &amp; Data API</h3>
+              <label className="stack-field">
+                <span>
+                  Tibber Personal Access Token{' '}
+                  {serverSettings?.hasTibberAccessToken && (
+                    <em className="saved-pill">Sparad</em>
+                  )}
+                </span>
+                <input
+                  id="input-tibber-token"
+                  className="field-input-full"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={
+                    serverSettings?.hasTibberAccessToken
+                      ? '•••••••• (lämna tomt för att behålla)'
+                      : 'Klistra in Tibber Access Token'
+                  }
+                  value={tibberAccessToken}
+                  onChange={(e) => setTibberAccessToken(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>Tibber Home ID (valfritt)</span>
+                <input
+                  className="field-input-full"
+                  type="text"
+                  placeholder="Lämnas tomt om du har 1 hem"
+                  value={tibberHomeId}
+                  onChange={(e) => setTibberHomeId(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>Tibber Data API Client ID</span>
+                <input
+                  className="field-input-full"
+                  type="text"
+                  value={tibberClientId}
+                  onChange={(e) => setTibberClientId(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>
+                  Tibber Data API Client Secret{' '}
+                  {serverSettings?.hasTibberClientSecret && (
+                    <em className="saved-pill">Sparad</em>
+                  )}
+                </span>
+                <input
+                  className="field-input-full"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={
+                    serverSettings?.hasTibberClientSecret
+                      ? '•••••••• (lämna tomt för att behålla)'
+                      : 'Client Secret'
+                  }
+                  value={tibberClientSecret}
+                  onChange={(e) => setTibberClientSecret(e.target.value)}
+                />
+              </label>
+              <label className="stack-field">
+                <span>Tibber Redirect URI</span>
+                <input
+                  className="field-input-full"
+                  type="text"
+                  value={tibberRedirectUri}
+                  onChange={(e) => setTibberRedirectUri(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="drawer-section">
+              <h3>Plats (Solprognos) &amp; Growatt ShineWiFi</h3>
+              <label className="stack-field">
+                <span>Platsnamn</span>
+                <input
+                  className="field-input-full"
+                  type="text"
+                  value={solarLocationLabel}
+                  onChange={(e) => setSolarLocationLabel(e.target.value)}
+                />
+              </label>
+              <div className="two-col-fields">
+                <label className="stack-field">
+                  <span>Latitud</span>
+                  <input
+                    className="field-input-full"
+                    type="number"
+                    step="0.0001"
+                    value={solarLat}
+                    onChange={(e) => setSolarLat(e.target.value)}
+                  />
+                </label>
+                <label className="stack-field">
+                  <span>Longitud</span>
+                  <input
+                    className="field-input-full"
+                    type="number"
+                    step="0.0001"
+                    value={solarLon}
+                    onChange={(e) => setSolarLon(e.target.value)}
+                  />
+                </label>
+              </div>
+              <label className="stack-field">
+                <span>Grott URL (valfritt, för lokal ShineWiFi)</span>
+                <input
+                  className="field-input-full"
+                  type="text"
+                  placeholder="t.ex. http://192.168.1.29:5782"
+                  value={growattGrottUrl}
+                  onChange={(e) => setGrowattGrottUrl(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="drawer-save-bar">
               <button
-                type="button"
-                className={priceUnit === 'sek' ? 'active' : ''}
-                onClick={() => onChangePriceUnit('sek')}
+                id="btn-save-keys"
+                type="submit"
+                className="icon-btn is-primary"
+                style={{ width: '100%', justifyContent: 'center', height: 40 }}
+                disabled={savingKeys || loadingKeys}
               >
-                kr/kWh
-              </button>
-              <button
-                type="button"
-                className={priceUnit === 'ore' ? 'active' : ''}
-                onClick={() => onChangePriceUnit('ore')}
-              >
-                öre/kWh
+                <Save size={15} />
+                {savingKeys ? 'Sparar…' : 'Spara & tillämpa direkt'}
               </button>
             </div>
-          </div>
-
-          <div className="field-row">
-            <label htmlFor="input-fuse">Huvudsäkring (A)</label>
-            <input
-              id="input-fuse"
-              className="field-input"
-              type="number"
-              min={10}
-              max={63}
-              step={1}
-              value={mainFuseAmps}
-              onChange={(e) => onChangeMainFuseAmps(Math.max(10, Number(e.target.value) || 16))}
-            />
-          </div>
-        </div>
-
-        <div className="drawer-section">
-          <h3>Solprognos (Fjärås · Open-Meteo)</h3>
-          <div className="field-row">
-            <label htmlFor="input-solar-kwp">Installerad effekt (kWp)</label>
-            <input
-              id="input-solar-kwp"
-              className="field-input"
-              type="number"
-              min={0.5}
-              max={30}
-              step={0.1}
-              value={solarSettings.kwp}
-              onChange={(e) =>
-                onChangeSolarSettings({
-                  ...solarSettings,
-                  kwp: Math.max(0.5, Number(e.target.value) || 4.0),
-                })
-              }
-            />
-          </div>
-          <div className="field-row">
-            <label htmlFor="input-solar-tilt">Taklutning (°)</label>
-            <input
-              id="input-solar-tilt"
-              className="field-input"
-              type="number"
-              min={0}
-              max={90}
-              step={1}
-              value={solarSettings.tilt}
-              onChange={(e) =>
-                onChangeSolarSettings({
-                  ...solarSettings,
-                  tilt: Math.max(0, Math.min(90, Number(e.target.value) || 30)),
-                })
-              }
-            />
-          </div>
-          <div className="field-row">
-            <label htmlFor="input-solar-az">Väderstreck (0=S, -90=Ö, 90=V)</label>
-            <input
-              id="input-solar-az"
-              className="field-input"
-              type="number"
-              min={-180}
-              max={180}
-              step={5}
-              value={solarSettings.azimuth}
-              onChange={(e) =>
-                onChangeSolarSettings({
-                  ...solarSettings,
-                  azimuth: Math.max(-180, Math.min(180, Number(e.target.value) || 0)),
-                })
-              }
-            />
-          </div>
-        </div>
-
-        <div className="drawer-section">
-          <h3>Datakälla</h3>
-          <div className="field-row">
-            <span>Läge</span>
-            <div className="segmented">
-              <button
-                id="btn-mode-live"
-                type="button"
-                className={status.mode === 'live' ? 'active' : ''}
-                onClick={() => onSwitchMode('live')}
-              >
-                Live API
-              </button>
-              <button
-                id="btn-mode-demo"
-                type="button"
-                className={status.mode === 'demo' ? 'active' : ''}
-                onClick={() => onSwitchMode('demo')}
-              >
-                Demo
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="drawer-section">
-          <h3>Integrationer</h3>
-
-          <div className="integration-row">
-            <span>Tibber GraphQL (priser &amp; historik)</span>
-            <span className={`tone-tag ${status.tibberGraphqlConnected ? 'good' : 'neutral'}`}>
-              {status.tibberGraphqlConnected
-                ? 'Ansluten'
-                : status.tibberGraphqlConfigured
-                  ? 'Konfigurerad'
-                  : 'Ej angiven'}
-            </span>
-          </div>
-
-          <div className="integration-row">
-            <span>Tibber Pulse (live WebSocket)</span>
-            <span
-              className={`tone-tag ${
-                status.tibberPulseConnected && status.tibberPulseMessages > 0
-                  ? 'good'
-                  : status.tibberPulseConnected
-                    ? 'warn'
-                    : 'neutral'
-              }`}
-            >
-              {status.tibberPulseConnected && status.tibberPulseMessages > 0
-                ? `Strömmar (${status.tibberPulseMessages})`
-                : status.tibberPulseConnected
-                  ? 'Ansluten (0 värden)'
-                  : 'Ej aktiv'}
-            </span>
-          </div>
-
-          <div className="integration-row">
-            <span>Tibber Data API (OAuth2)</span>
-            {status.tibberDataApiConnected ? (
-              <button type="button" className="icon-btn" onClick={onDisconnectOauth}>
-                <Unlink size={14} />
-                Koppla från
-              </button>
-            ) : status.tibberDataApiConfigured ? (
-              <a
-                href="/api/auth/tibber/login"
-                className="icon-btn is-primary"
-                style={{ textDecoration: 'none' }}
-              >
-                <Link2 size={14} />
-                Logga in
-              </a>
-            ) : (
-              <span className="tone-tag neutral">Ej angiven</span>
-            )}
-          </div>
-
-          <div className="integration-row">
-            <span>Tibber Grid Rewards (App-API)</span>
-            <span
-              className={`tone-tag ${
-                status.tibberAppConnected ? 'good' : status.tibberAppConfigured ? 'warn' : 'neutral'
-              }`}
-            >
-              {status.tibberAppConnected
-                ? 'Ansluten'
-                : status.tibberAppConfigured
-                  ? 'Kunde ej ansluta'
-                  : 'Valfri'}
-            </span>
-          </div>
-
-          <div className="integration-row">
-            <span>NIBE S735-4 lokal Modbus TCP</span>
-            <span className={`tone-tag ${status.nibeModbusConnected ? 'good' : 'neutral'}`}>
-              {status.nibeModbusConnected
-                ? 'Ansluten'
-                : status.nibeModbusConfigured
-                  ? 'Ingen kontakt'
-                  : 'Valfri'}
-            </span>
-          </div>
-
-          <div className="integration-row">
-            <span>myUplink API v2 (fukt &amp; elpatron)</span>
-            {status.myUplinkConnected ? (
-              <button type="button" className="icon-btn" onClick={onDisconnectMyUplink}>
-                <Unlink size={14} />
-                Koppla från
-              </button>
-            ) : status.myUplinkConfigured ? (
-              <a
-                id="btn-myuplink-login"
-                href="/api/auth/myuplink/login"
-                className="icon-btn is-primary"
-                style={{ textDecoration: 'none' }}
-              >
-                <Link2 size={14} />
-                Logga in
-              </a>
-            ) : (
-              <span className="tone-tag neutral">Valfri</span>
-            )}
-          </div>
-
-          <div className="integration-row">
-            <span>Growatt ShineWiFi / Grott</span>
-            <span className={`tone-tag ${status.growattLocalConnected ? 'good' : 'neutral'}`}>
-              {status.growattLocalConnected
-                ? 'Lokal live'
-                : status.growattLocalConfigured
-                  ? 'Ingen kontakt'
-                  : 'Valfri'}
-            </span>
-          </div>
-        </div>
+          </form>
+        )}
       </div>
     </div>
   );

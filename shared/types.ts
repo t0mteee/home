@@ -297,3 +297,40 @@ export interface DashboardSnapshot {
   growattLocal?: GrowattLocalStatus;
   devices: ConnectedDevice[];
 }
+
+export interface UiSettingsPayload {
+  // Secret presence indicators (raw secrets are never returned over HTTP)
+  hasTibberAccessToken: boolean;
+  hasTibberClientSecret: boolean;
+  hasTibberAppPassword: boolean;
+  hasMyUplinkClientSecret: boolean;
+
+  // Editable non-secret fields
+  tibberHomeId: string;
+  tibberClientId: string;
+  tibberRedirectUri: string;
+  tibberAppEmail: string;
+  mainFuseAmps: number;
+  nibeModbusHost: string;
+  nibeModbusPort: number;
+  nibeModbusUnitId: number;
+  nibeModbusHumidityRegister: number | null;
+  nibeStartAdditionDm: number | null;
+  myUplinkClientId: string;
+  myUplinkRedirectUri: string;
+  growattGrottUrl: string;
+  solarLat: number;
+  solarLon: number;
+  solarLocationLabel: string;
+  solarKwp: number;
+  solarTilt: number;
+  solarAzimuth: number;
+}
+
+export interface UiSettingsUpdate extends Partial<UiSettingsPayload> {
+  // Write-only secret fields (empty string = keep existing; null = clear override)
+  tibberAccessToken?: string | null;
+  tibberClientSecret?: string | null;
+  tibberAppPassword?: string | null;
+  myUplinkClientSecret?: string | null;
+}
