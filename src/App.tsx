@@ -1,7 +1,15 @@
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { DashboardSnapshot, LiveMeasurement, PowerSample } from '../shared/types';
+import type {
+  DashboardSnapshot,
+  LiveMeasurement,
+  NibeAutopilotConfig,
+  NibeAutopilotStatus,
+  PowerSample,
+} from '../shared/types';
 import { CurrentPriceCard } from './components/CurrentPriceCard';
+import { EnergyFlowCard } from './components/EnergyFlowCard';
+import { EnergyStrategyCard } from './components/EnergyStrategyCard';
 import { EvChargingCard } from './components/EvChargingCard';
 import { Header } from './components/Header';
 import { HistorySummaryCard } from './components/HistorySummaryCard';
@@ -85,10 +93,11 @@ export default function App() {
     localStorage.setItem('he-show-tomorrow', JSON.stringify(showTomorrow));
   }, [showTomorrow]);
 
-  // Check OAuth callback query status once on mount
+  // Check OAuth callback query status once on mount (Tibber Data API & myUplink)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const oauth = params.get('oauth');
+    const myuplink = params.get('myuplink');
     const reason = params.get('reason');
     if (oauth === 'connected') {
       setOauthNotice({
@@ -100,6 +109,18 @@ export default function App() {
       setOauthNotice({
         tone: 'warn',
         text: `Kunde inte slutföra Tibber Data API-inloggningen${reason ? `: ${reason}` : '.'}`,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (myuplink === 'connected') {
+      setOauthNotice({
+        tone: 'good',
+        text: 'myUplink API v2 är nu kopplat! Trådlös luftfuktighet och NIBE-inställningar hämtas.',
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (myuplink === 'error') {
+      setOauthNotice({
+        tone: 'warn',
+        text: `Kunde inte slutföra myUplink-inloggningen${reason ? `: ${reason}` : '.'}`,
       });
       window.history.replaceState({}, '', window.location.pathname);
     }
@@ -214,6 +235,31 @@ export default function App() {
     await fetchOverview(true);
   };
 
+  const handleDisconnectMyUplink = async () => {
+    await fetch('/api/auth/myuplink/disconnect', { method: 'POST' });
+    await fetchOverview(true);
+  };
+
+  const handleUpdateAutopilot = async (patch: Partial<NibeAutopilotConfig>) => {
+    const res = await fetch('/api/nibe/autopilot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      const nextAutopilot = (await res.json()) as NibeAutopilotStatus;
+      setSnapshot((prev) => (prev ? { ...prev, autopilot: nextAutopilot } : prev));
+    }
+  };
+
+  const handleEvaluateAutopilot = async () => {
+    const res = await fetch('/api/nibe/autopilot/evaluate', { method: 'POST' });
+    if (res.ok) {
+      const nextAutopilot = (await res.json()) as NibeAutopilotStatus;
+      setSnapshot((prev) => (prev ? { ...prev, autopilot: nextAutopilot } : prev));
+    }
+  };
+
   // Compute cheapest contiguous window across today + tomorrow
   const cheapestWindow = useMemo(() => {
     if (!snapshot) return null;
@@ -273,6 +319,7 @@ export default function App() {
     lat: 0,
     lon: 0,
   };
+  const activeLive = liveLatest ?? snapshot.live.latest;
 
   return (
     <main className="app-shell">
@@ -314,7 +361,7 @@ export default function App() {
       {/* Row 1: Primary Live Instruments */}
       <div className="hero-grid">
         <LivePowerCard
-          latest={liveLatest ?? snapshot.live.latest}
+          latest={activeLive}
           history={liveHistory.length ? liveHistory : snapshot.live.history}
           mainFuseAmps={effectiveFuse}
           pulseConnected={snapshot.status.tibberPulseConnected}
@@ -329,7 +376,7 @@ export default function App() {
         />
 
         <TodayPlannerCard
-          latestLive={liveLatest ?? snapshot.live.latest}
+          latestLive={activeLive}
           hourlyConsumption={snapshot.consumption.hourly}
           plannerHours={plannerHours}
           onChangePlannerHours={setPlannerHours}
@@ -338,7 +385,19 @@ export default function App() {
         />
       </div>
 
-      {/* Row 2: Interactive 15-min / Hourly Spot Price & Consumption Chart */}
+      {/* Row 2: D2 Live Energy Flow + D1 Smart-AI Daily Strategy */}
+      <div className="equal-grid">
+        <EnergyFlowCard
+          live={activeLive}
+          nibe={snapshot.nibe}
+          inverters={inverters}
+          chargers={chargers}
+        />
+
+        <EnergyStrategyCard strategy={snapshot.strategy} />
+      </div>
+
+      {/* Row 3: Interactive 15-min / Hourly Spot Price & Consumption Chart */}
       <PriceConsumptionChart
         todayPrices={snapshot.prices.today}
         tomorrowPrices={snapshot.prices.tomorrow}
@@ -352,30 +411,35 @@ export default function App() {
         onChangeShowTomorrow={setShowTomorrow}
       />
 
-      {/* Row 3: Dedicated NIBE S735-4 + Dedicated Solar & Forecast */}
+      {/* Row 4: Dedicated NIBE S735-4 (Settings/Elpatron/Autopilot/myUplink) + Dedicated Solar & Fjärås Forecast */}
       <div className="equal-grid">
         <NibeCard
           nibe={snapshot.nibe}
           status={snapshot.status}
           currentPrice={snapshot.prices.current}
+          autopilot={snapshot.autopilot}
+          onUpdateAutopilot={handleUpdateAutopilot}
+          onEvaluateAutopilot={handleEvaluateAutopilot}
           onRefresh={() => fetchOverview(true)}
         />
 
         <SolarCard
           inverters={inverters}
           forecast={snapshot.solarForecast}
-          latestLive={liveLatest ?? snapshot.live.latest}
+          latestLive={activeLive}
           monthProductionKwh={snapshot.consumption.monthProductionKwh}
+          growattLocal={snapshot.growattLocal}
         />
       </div>
 
-      {/* Row 4: Dedicated EV & Charger + 7-Day & Monthly History */}
+      {/* Row 5: Dedicated EV, Charger & Tibber Grid Rewards + 7-Day & Monthly History */}
       <div className="equal-grid">
         <EvChargingCard
           vehicles={vehicles}
           chargers={chargers}
           otherDevices={otherDevices}
           status={snapshot.status}
+          gridRewards={snapshot.gridRewards}
           cheapestWindow={cheapestWindow}
           priceUnit={priceUnit}
         />
@@ -408,6 +472,7 @@ export default function App() {
         }}
         onSwitchMode={handleSwitchMode}
         onDisconnectOauth={handleDisconnectOauth}
+        onDisconnectMyUplink={handleDisconnectMyUplink}
       />
     </main>
   );

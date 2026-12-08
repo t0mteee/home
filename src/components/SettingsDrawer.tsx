@@ -22,6 +22,7 @@ interface SettingsDrawerProps {
   onChangeSolarSettings: (next: SolarSettings) => void;
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onDisconnectOauth: () => void;
+  onDisconnectMyUplink: () => void;
 }
 
 export function SettingsDrawer({
@@ -36,6 +37,7 @@ export function SettingsDrawer({
   onChangeSolarSettings,
   onSwitchMode,
   onDisconnectOauth,
+  onDisconnectMyUplink,
 }: SettingsDrawerProps) {
   if (!open) return null;
 
@@ -49,7 +51,7 @@ export function SettingsDrawer({
     >
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-header">
-          <h2>Inställningar & kopplingar</h2>
+          <h2>Inställningar &amp; kopplingar</h2>
           <button
             id="btn-close-settings"
             type="button"
@@ -62,7 +64,7 @@ export function SettingsDrawer({
         </div>
 
         <div className="drawer-section">
-          <h3>Visning & el</h3>
+          <h3>Visning &amp; el</h3>
 
           <div className="field-row">
             <label htmlFor="select-price-unit">Prisenhet</label>
@@ -100,7 +102,7 @@ export function SettingsDrawer({
         </div>
 
         <div className="drawer-section">
-          <h3>Solprognos (Open-Meteo)</h3>
+          <h3>Solprognos (Fjärås · Open-Meteo)</h3>
           <div className="field-row">
             <label htmlFor="input-solar-kwp">Installerad effekt (kWp)</label>
             <input
@@ -186,7 +188,7 @@ export function SettingsDrawer({
           <h3>Integrationer</h3>
 
           <div className="integration-row">
-            <span>Tibber GraphQL (priser & historik)</span>
+            <span>Tibber GraphQL (priser &amp; historik)</span>
             <span className={`tone-tag ${status.tibberGraphqlConnected ? 'good' : 'neutral'}`}>
               {status.tibberGraphqlConnected
                 ? 'Ansluten'
@@ -237,11 +239,59 @@ export function SettingsDrawer({
           </div>
 
           <div className="integration-row">
+            <span>Tibber Grid Rewards (App-API)</span>
+            <span
+              className={`tone-tag ${
+                status.tibberAppConnected ? 'good' : status.tibberAppConfigured ? 'warn' : 'neutral'
+              }`}
+            >
+              {status.tibberAppConnected
+                ? 'Ansluten'
+                : status.tibberAppConfigured
+                  ? 'Kunde ej ansluta'
+                  : 'Valfri'}
+            </span>
+          </div>
+
+          <div className="integration-row">
             <span>NIBE S735-4 lokal Modbus TCP</span>
             <span className={`tone-tag ${status.nibeModbusConnected ? 'good' : 'neutral'}`}>
               {status.nibeModbusConnected
                 ? 'Ansluten'
                 : status.nibeModbusConfigured
+                  ? 'Ingen kontakt'
+                  : 'Valfri'}
+            </span>
+          </div>
+
+          <div className="integration-row">
+            <span>myUplink API v2 (fukt &amp; elpatron)</span>
+            {status.myUplinkConnected ? (
+              <button type="button" className="icon-btn" onClick={onDisconnectMyUplink}>
+                <Unlink size={14} />
+                Koppla från
+              </button>
+            ) : status.myUplinkConfigured ? (
+              <a
+                id="btn-myuplink-login"
+                href="/api/auth/myuplink/login"
+                className="icon-btn is-primary"
+                style={{ textDecoration: 'none' }}
+              >
+                <Link2 size={14} />
+                Logga in
+              </a>
+            ) : (
+              <span className="tone-tag neutral">Valfri</span>
+            )}
+          </div>
+
+          <div className="integration-row">
+            <span>Growatt ShineWiFi / Grott</span>
+            <span className={`tone-tag ${status.growattLocalConnected ? 'good' : 'neutral'}`}>
+              {status.growattLocalConnected
+                ? 'Lokal live'
+                : status.growattLocalConfigured
                   ? 'Ingen kontakt'
                   : 'Valfri'}
             </span>

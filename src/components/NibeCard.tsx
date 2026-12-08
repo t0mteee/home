@@ -1,14 +1,37 @@
-import { Droplets, Flame, Lightbulb, Minus, Plus, Thermometer } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  Droplets,
+  Flame,
+  Lightbulb,
+  Link2,
+  Minus,
+  Plus,
+  ShieldCheck,
+  Sliders,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { IntegrationStatus, NibeTelemetry, NibeTip, PricePoint } from '../../shared/types';
-import { formatTemp } from '../utils/format';
+import type {
+  IntegrationStatus,
+  NibeAutopilotConfig,
+  NibeAutopilotStatus,
+  NibeTelemetry,
+  NibeTip,
+  PricePoint,
+} from '../../shared/types';
+import { formatTemp, formatTimeHM } from '../utils/format';
 
 interface NibeCardProps {
   nibe: NibeTelemetry;
   status: IntegrationStatus;
   currentPrice: PricePoint | null;
+  autopilot: NibeAutopilotStatus;
+  onUpdateAutopilot: (patch: Partial<NibeAutopilotConfig>) => Promise<void>;
+  onEvaluateAutopilot: () => Promise<void>;
   onRefresh: () => void;
 }
+
+type NibeTab = 'overview' | 'elpatron' | 'autopilot';
 
 function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): NibeTip[] {
   const tips: NibeTip[] = [];
@@ -17,16 +40,15 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
   if (nibe.electricalAdditionKw != null && nibe.electricalAdditionKw > 0.05) {
     tips.push({
       tone: 'alert',
-      title: `Elpatronen kör (${nibe.electricalAdditionKw.toFixed(1)} kW)`,
+      title: `Elpatronen kör (${nibe.electricalAdditionKw.toFixed(1).replace('.', ',')} kW)`,
       detail:
-        'Direktel är 3–4× dyrare än kompressorn. Om det inte är extremkyla, kolla gradminuter och värmekurva (meny 1.30 / 7.1.10).',
+        'Direktel är 3–4× dyrare än kompressorn. Kolla fliken "Elpatron" för marginal, startgräns och historik.',
     });
-  } else if (nibe.degreeMinutes != null && nibe.degreeMinutes <= -450) {
+  } else if (nibe.settings?.marginToAdditionDm != null && nibe.settings.marginToAdditionDm <= 220) {
     tips.push({
       tone: 'warn',
-      title: `Gradminuter lågt (${Math.round(nibe.degreeMinutes)} GM)`,
-      detail:
-        'Närmar sig startgräns för elpatron (ofta -600 till -700 GM). Håll koll om kylan håller i sig — ibland räcker ett högre flöde eller lätt justerad kurva.',
+      title: `${nibe.settings.marginToAdditionDm} GM kvar till elpatronstart`,
+      detail: `Nuvarande ${Math.round(nibe.degreeMinutes ?? 0)} GM mot startgräns ${nibe.settings.startAdditionDm} GM. Öppna termostater fullt om kylan håller i sig.`,
     });
   }
 
@@ -36,21 +58,14 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
         tone: 'good',
         title: `Bra Delta-T (${nibe.deltaT.toFixed(1).replace('.', ',')} °C)`,
         detail:
-          'Skillnaden mellan framledning och retur ligger i ett effektivt intervall för god värmeavgivning och hög verkningsgrad.',
-      });
-    } else if (nibe.deltaT < 3.5 && nibe.compressorHz && nibe.compressorHz > 20) {
-      tips.push({
-        tone: 'neutral',
-        title: `Låg Delta-T (${nibe.deltaT.toFixed(1).replace('.', ',')} °C)`,
-        detail:
-          'Cirkulationspumpen kan gå lite fort i förhållande till värmeuttaget. Öppna termostater fullt och finjustera kurvan.',
+          'Skillnaden mellan framledning och retur ligger i ett effektivt intervall för god verkningsgrad.',
       });
     } else if (nibe.deltaT > 9) {
       tips.push({
         tone: 'warn',
         title: `Hög Delta-T (${nibe.deltaT.toFixed(1).replace('.', ',')} °C)`,
         detail:
-          'Kontrollera att radiator-/golvvärmetermostater inte stryper flödet i huset — högt flöde ger lägre framledning och bättre COP.',
+          'Kontrollera att radiator-/golvvärmetermostater inte stryper flödet — högre flöde ger lägre framledning.',
       });
     }
   }
@@ -63,35 +78,46 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
   ) {
     tips.push({
       tone: 'good',
-      title: 'Billig el just nu — bra läge för varmvatten',
+      title: 'Billig el just nu — kör varmvattenläge "Lyx"',
       detail:
-        'Kör gärna "Extra varmvatten" under lågpristimmarna så slipper pumpen ladda varmvatten under dyrare toppar.',
-    });
-  } else if (
-    currentPrice &&
-    (currentPrice.level === 'EXPENSIVE' || currentPrice.level === 'VERY_EXPENSIVE') &&
-    nibe.hotWaterTemp != null &&
-    nibe.hotWaterTemp >= 50
-  ) {
-    tips.push({
-      tone: 'neutral',
-      title: `Dyrt elpris nu — varmvattnet räcker (${nibe.hotWaterTemp.toFixed(1).replace('.', ',')} °C)`,
-      detail: 'Bra buffert i beredaren; undvik extra varmvatten tills priset sjunker.',
+        '"Lyx" (reg 56) laddar varmvatten primärt med kompressorn utan att tvinga igång elpatronen (till skillnad från "Extra varmvatten").',
     });
   }
 
   return tips.slice(0, 2);
 }
 
-export function NibeCard({ nibe, status, currentPrice, onRefresh }: NibeCardProps) {
+function formatEventTime(iso: string): string {
+  const d = new Date(iso);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const prefix = iso.startsWith(todayStr) ? 'Idag' : d.toLocaleDateString('sv-SE', { weekday: 'short' });
+  return `${prefix} ${formatTimeHM(iso)}`;
+}
+
+export function NibeCard({
+  nibe,
+  status,
+  currentPrice,
+  autopilot,
+  onUpdateAutopilot,
+  onEvaluateAutopilot,
+  onRefresh,
+}: NibeCardProps) {
+  const [activeTab, setActiveTab] = useState<NibeTab>('overview');
   const [busyCmd, setBusyCmd] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'good' | 'warn'; text: string } | null>(null);
 
   const elpatronActive = nibe.electricalAdditionKw != null && nibe.electricalAdditionKw > 0.05;
   const hotWaterBoostOn = (nibe.moreHotWaterHours ?? 0) > 0;
+  const hwDemand = nibe.settings?.hotWaterDemand ?? null;
   const tips = useMemo(() => buildNibeTips(nibe, currentPrice), [nibe, currentPrice]);
 
-  const sendControl = async (payload: { type: 'hot_water'; hours: number } | { type: 'curve_offset'; offset: number }) => {
+  const sendControl = async (
+    payload:
+      | { type: 'hot_water'; hours: number }
+      | { type: 'hot_water_demand'; mode: 0 | 1 | 2 | 4 }
+      | { type: 'curve_offset'; offset: number },
+  ) => {
     setBusyCmd(payload.type);
     setFeedback(null);
     try {
@@ -107,14 +133,17 @@ export function NibeCard({ nibe, status, currentPrice, onRefresh }: NibeCardProp
           text: json.error || 'Kunde inte skriva till NIBE Modbus.',
         });
       } else {
+        const modeNames: Record<number, string> = { 0: 'Ekonomi', 1: 'Normal', 2: 'Lyx', 4: 'Smart' };
         setFeedback({
           tone: 'good',
           text:
             payload.type === 'hot_water'
               ? payload.hours > 0
-                ? 'Extra varmvatten (3h) aktiverat!'
+                ? 'Extra varmvatten (3h) aktiverat (obs: kan använda elpatron).'
                 : 'Extra varmvatten avstängt.'
-              : `Kurvförskjutning ändrad till ${payload.offset > 0 ? `+${payload.offset}` : payload.offset}.`,
+              : payload.type === 'hot_water_demand'
+                ? `Varmvattenläge ändrat till ${modeNames[payload.mode]} (kompressor-prioriterat).`
+                : `Kurvförskjutning ändrad till ${payload.offset > 0 ? `+${payload.offset}` : payload.offset}.`,
         });
         setTimeout(() => onRefresh(), 800);
       }
@@ -125,174 +154,536 @@ export function NibeCard({ nibe, status, currentPrice, onRefresh }: NibeCardProp
     }
   };
 
+  // Elpatron margin gauge calculation
+  const startDm = nibe.settings?.startAdditionDm ?? -700;
+  const curDm = nibe.degreeMinutes ?? 0;
+  const marginDm = nibe.settings?.marginToAdditionDm ?? Math.round(curDm - startDm);
+  const progressPct =
+    startDm < 0
+      ? Math.max(0, Math.min(100, Math.round((Math.abs(Math.min(0, curDm)) / Math.abs(startDm)) * 100)))
+      : 0;
+  const gaugeTone = elpatronActive || marginDm <= 60 ? 'alert' : marginDm <= 220 ? 'warn' : 'good';
+
+  const sourceLabel =
+    nibe.source === 'nibe_hybrid'
+      ? 'Modbus TCP + myUplink'
+      : nibe.source === 'myuplink'
+        ? 'myUplink API v2'
+        : 'Frånluftsvärmepump · Modbus TCP';
+
   return (
     <section className="panel" aria-label="NIBE S735-4 värmepump">
       <div className="panel-header">
         <div className="panel-title-group">
-          <span className="panel-eyebrow">Frånluftsvärmepump · Modbus TCP</span>
+          <span className="panel-eyebrow">{sourceLabel}</span>
           <h2 className="panel-heading">{nibe.name || 'NIBE S735-4'}</h2>
         </div>
 
-        <span
-          className={`tone-tag ${
-            elpatronActive ? 'alert' : nibe.connected ? 'good' : 'neutral'
-          }`}
-        >
-          {elpatronActive ? (
-            <>
-              <Flame size={13} />
-              Elpatron ({nibe.electricalAdditionKw?.toFixed(1)} kW)
-            </>
-          ) : nibe.connected ? (
-            nibe.operatingMode || 'Aktiv'
-          ) : (
-            'Ej ansluten'
-          )}
-        </span>
-      </div>
-
-      <div className="nibe-metrics-grid">
-        <div className="nibe-metric">
-          <span className="nibe-metric-label">Innetemp</span>
-          <span className="nibe-metric-val">{formatTemp(nibe.indoorTemp)}</span>
-          {nibe.indoorHumidity != null && (
-            <span className="nibe-metric-sub">
-              <Droplets size={11} /> {nibe.indoorHumidity.toFixed(0)} % RF
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {autopilot.config.enabled && (
+            <span className="tone-tag good" title={autopilot.lastDecisionReason}>
+              <Bot size={13} />
+              Autopilot
             </span>
           )}
-        </div>
-        <div className="nibe-metric">
-          <span className="nibe-metric-label">Utetemp</span>
-          <span className="nibe-metric-val">{formatTemp(nibe.outdoorTemp)}</span>
-        </div>
-        <div className="nibe-metric">
-          <span className="nibe-metric-label">Varmvatten</span>
-          <span className="nibe-metric-val good">{formatTemp(nibe.hotWaterTemp)}</span>
-        </div>
-        <div className="nibe-metric">
-          <span className="nibe-metric-label">Elpatron</span>
-          <span className={`nibe-metric-val ${elpatronActive ? 'alert' : 'good'}`}>
-            {nibe.electricalAdditionKw == null
-              ? '—'
-              : elpatronActive
-                ? `${nibe.electricalAdditionKw.toFixed(1)} kW`
-                : 'Av'}
+          <span
+            className={`tone-tag ${
+              elpatronActive ? 'alert' : nibe.connected ? 'good' : 'neutral'
+            }`}
+          >
+            {elpatronActive ? (
+              <>
+                <Flame size={13} />
+                Elpatron ({nibe.electricalAdditionKw?.toFixed(1)} kW)
+              </>
+            ) : nibe.connected ? (
+              nibe.operatingMode || 'Aktiv'
+            ) : (
+              'Ej ansluten'
+            )}
           </span>
         </div>
       </div>
 
-      <div className="stat-row">
-        <div className="stat-cell">
-          <span>Framledning / Retur</span>
-          <strong>
-            {formatTemp(nibe.supplyTemp)} / {formatTemp(nibe.returnTemp)}
-            {nibe.deltaT != null ? ` (Δ${nibe.deltaT.toFixed(1).replace('.', ',')}°)` : ''}
-          </strong>
-        </div>
-        <div className="stat-cell">
-          <span>Kompressor</span>
-          <strong>
-            {nibe.compressorHz != null
-              ? `${nibe.compressorHz.toLocaleString('sv-SE', { maximumFractionDigits: 1 })} Hz`
-              : '—'}
-          </strong>
-        </div>
-        <div className="stat-cell">
-          <span>Gradminuter</span>
-          <strong>
-            {nibe.degreeMinutes != null ? `${Math.round(nibe.degreeMinutes)} GM` : '—'}
-          </strong>
-        </div>
+      {/* Sub-navigation tabs */}
+      <div className="segmented nibe-tabs" role="tablist" aria-label="NIBE-vyer">
+        <button
+          id="tab-nibe-overview"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          className={activeTab === 'overview' ? 'active' : ''}
+          onClick={() => setActiveTab('overview')}
+        >
+          <Activity size={13} />
+          Översikt
+        </button>
+        <button
+          id="tab-nibe-elpatron"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'elpatron'}
+          className={activeTab === 'elpatron' ? 'active' : ''}
+          onClick={() => setActiveTab('elpatron')}
+        >
+          <Sliders size={13} />
+          Elpatron &amp; inställningar
+        </button>
+        <button
+          id="tab-nibe-autopilot"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'autopilot'}
+          className={activeTab === 'autopilot' ? 'active' : ''}
+          onClick={() => setActiveTab('autopilot')}
+        >
+          <Bot size={13} />
+          Autopilot {autopilot.config.enabled ? '· PÅ' : ''}
+        </button>
       </div>
 
-      {/* Direct Modbus Quick Controls */}
-      {nibe.connected && nibe.writable && (
-        <div className="nibe-controls-row">
-          <button
-            id="btn-nibe-hotwater"
-            type="button"
-            className={`icon-btn ${hotWaterBoostOn ? 'is-primary' : ''}`}
-            disabled={busyCmd !== null}
-            onClick={() =>
-              sendControl({ type: 'hot_water', hours: hotWaterBoostOn ? 0 : 3 })
-            }
-          >
-            <Flame size={14} />
-            {hotWaterBoostOn
-              ? `Extra varmvatten på (${nibe.moreHotWaterHours}h) — Stäng av`
-              : 'Extra varmvatten (3h)'}
-          </button>
-
-          {nibe.curveOffset != null && (
-            <div className="stepper-control" aria-label="Värmekurva förskjutning">
-              <span className="stepper-label">
-                Kurva {nibe.heatingCurve ?? '—'} (
-                {nibe.curveOffset > 0 ? `+${nibe.curveOffset}` : nibe.curveOffset})
-              </span>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ height: 30, padding: '0 8px' }}
-                disabled={busyCmd !== null || nibe.curveOffset <= -10}
-                onClick={() =>
-                  sendControl({
-                    type: 'curve_offset',
-                    offset: Math.round((nibe.curveOffset ?? 0) - 1),
-                  })
-                }
-                aria-label="Sänk kurvförskjutning"
-              >
-                <Minus size={13} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ height: 30, padding: '0 8px' }}
-                disabled={busyCmd !== null || nibe.curveOffset >= 10}
-                onClick={() =>
-                  sendControl({
-                    type: 'curve_offset',
-                    offset: Math.round((nibe.curveOffset ?? 0) + 1),
-                  })
-                }
-                aria-label="Höj kurvförskjutning"
-              >
-                <Plus size={13} />
-              </button>
+      {activeTab === 'overview' && (
+        <>
+          <div className="nibe-metrics-grid">
+            <div className="nibe-metric">
+              <span className="nibe-metric-label">Innetemp</span>
+              <span className="nibe-metric-val">{formatTemp(nibe.indoorTemp)}</span>
+              {nibe.indoorHumidity != null && (
+                <span className="nibe-metric-sub">
+                  <Droplets size={11} /> {nibe.indoorHumidity.toFixed(0)} % RF
+                </span>
+              )}
             </div>
-          )}
-        </div>
-      )}
+            <div className="nibe-metric">
+              <span className="nibe-metric-label">Utetemp</span>
+              <span className="nibe-metric-val">{formatTemp(nibe.outdoorTemp)}</span>
+            </div>
+            <div className="nibe-metric">
+              <span className="nibe-metric-label">Varmvatten</span>
+              <span className="nibe-metric-val good">{formatTemp(nibe.hotWaterTemp)}</span>
+              {nibe.settings?.hotWaterDemandLabel && (
+                <span className="nibe-metric-sub">{nibe.settings.hotWaterDemandLabel}</span>
+              )}
+            </div>
+            <div className="nibe-metric">
+              <span className="nibe-metric-label">Elpatron</span>
+              <span className={`nibe-metric-val ${elpatronActive ? 'alert' : 'good'}`}>
+                {nibe.electricalAdditionKw == null
+                  ? '—'
+                  : elpatronActive
+                    ? `${nibe.electricalAdditionKw.toFixed(1)} kW`
+                    : 'Av'}
+              </span>
+              {nibe.settings && (
+                <span className="nibe-metric-sub">
+                  {nibe.settings.elpatronMinutesToday > 0
+                    ? `${nibe.settings.elpatronMinutesToday} min idag`
+                    : `${marginDm} GM marginal`}
+                </span>
+              )}
+            </div>
+          </div>
 
-      {feedback && (
-        <div className={`inline-note ${feedback.tone}`}>
-          <span>{feedback.text}</span>
-        </div>
-      )}
+          <div className="stat-row">
+            <div className="stat-cell">
+              <span>Framledning / Retur</span>
+              <strong>
+                {formatTemp(nibe.supplyTemp)} / {formatTemp(nibe.returnTemp)}
+                {nibe.deltaT != null ? ` (Δ${nibe.deltaT.toFixed(1).replace('.', ',')}°)` : ''}
+              </strong>
+            </div>
+            <div className="stat-cell">
+              <span>Kompressor</span>
+              <strong>
+                {nibe.compressorHz != null
+                  ? `${nibe.compressorHz.toLocaleString('sv-SE', { maximumFractionDigits: 1 })} Hz`
+                  : '—'}
+              </strong>
+            </div>
+            <div className="stat-cell">
+              <span>Gradminuter</span>
+              <strong>
+                {nibe.degreeMinutes != null ? `${Math.round(nibe.degreeMinutes)} GM` : '—'}
+              </strong>
+            </div>
+          </div>
 
-      {/* Smart live coaching tips */}
-      {tips.length > 0 && (
-        <div className="tips-list" aria-label="Smarta tips för NIBE">
-          {tips.map((tip) => (
-            <div className={`tip-item ${tip.tone}`} key={tip.title}>
-              <Lightbulb size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-              <div>
-                <strong>{tip.title}</strong>
-                <p>{tip.detail}</p>
+          {/* Direct Modbus Controls */}
+          {nibe.connected && nibe.writable && (
+            <div className="nibe-control-stack">
+              <div className="nibe-controls-row">
+                <div className="hw-mode-group" aria-label="Varmvattenläge (kompressor-prioriterat)">
+                  <span className="stepper-label">Varmvatten (kompressor):</span>
+                  <div className="segmented">
+                    {([
+                      [0, 'Ekonomi'],
+                      [1, 'Normal'],
+                      [2, 'Lyx'],
+                    ] as const).map(([val, label]) => (
+                      <button
+                        key={val}
+                        id={`btn-hw-mode-${val}`}
+                        type="button"
+                        className={hwDemand === val ? 'active' : ''}
+                        disabled={busyCmd !== null}
+                        onClick={() => sendControl({ type: 'hot_water_demand', mode: val })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {nibe.curveOffset != null && (
+                  <div className="stepper-control" aria-label="Värmekurva förskjutning">
+                    <span className="stepper-label">
+                      Kurva {nibe.heatingCurve ?? '—'} (
+                      {nibe.curveOffset > 0 ? `+${nibe.curveOffset}` : nibe.curveOffset})
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ height: 28, padding: '0 8px' }}
+                      disabled={busyCmd !== null || nibe.curveOffset <= -10}
+                      onClick={() =>
+                        sendControl({
+                          type: 'curve_offset',
+                          offset: Math.round((nibe.curveOffset ?? 0) - 1),
+                        })
+                      }
+                      aria-label="Sänk kurvförskjutning"
+                    >
+                      <Minus size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ height: 28, padding: '0 8px' }}
+                      disabled={busyCmd !== null || nibe.curveOffset >= 10}
+                      onClick={() =>
+                        sendControl({
+                          type: 'curve_offset',
+                          offset: Math.round((nibe.curveOffset ?? 0) + 1),
+                        })
+                      }
+                      aria-label="Höj kurvförskjutning"
+                    >
+                      <Plus size={13} />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="nibe-controls-row">
+                <button
+                  id="btn-nibe-hotwater"
+                  type="button"
+                  className={`icon-btn ${hotWaterBoostOn ? 'is-primary' : ''}`}
+                  disabled={busyCmd !== null}
+                  onClick={() =>
+                    sendControl({ type: 'hot_water', hours: hotWaterBoostOn ? 0 : 3 })
+                  }
+                >
+                  <Flame size={14} />
+                  {hotWaterBoostOn
+                    ? `Extra varmvatten på (${nibe.moreHotWaterHours}h) — Stäng av`
+                    : 'Extra varmvatten 3h (kan använda elpatron)'}
+                </button>
               </div>
             </div>
-          ))}
+          )}
+
+          {feedback && (
+            <div className={`inline-note ${feedback.tone}`}>
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          {tips.length > 0 && (
+            <div className="tips-list" aria-label="Smarta tips för NIBE">
+              {tips.map((tip) => (
+                <div className={`tip-item ${tip.tone}`} key={tip.title}>
+                  <Lightbulb size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div>
+                    <strong>{tip.title}</strong>
+                    <p>{tip.detail}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {nibe.connected && nibe.indoorHumidity == null && !status.myUplinkConnected && (
+            <div className="oauth-callout" style={{ padding: '10px 12px' }}>
+              <p style={{ fontSize: '0.78rem' }}>
+                <strong>Trådlös luftfuktighet (% RF) &amp; elpatron-inställningar:</strong> Koppla
+                officiella <strong>myUplink API v2</strong> för att läsa av din trådlösa NIBE-givare
+                automatiskt.
+              </p>
+              {status.myUplinkConfigured ? (
+                <a
+                  href="/api/auth/myuplink/login"
+                  className="icon-btn is-primary"
+                  style={{ textDecoration: 'none', height: 32 }}
+                >
+                  <Link2 size={14} />
+                  Koppla myUplink
+                </a>
+              ) : (
+                <span className="tone-tag neutral">dev.myuplink.com i .env.local</span>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {activeTab === 'elpatron' && (
+        <div className="nibe-subpanel">
+          {/* Elpatron Start Margin Bar */}
+          <div className="elpatron-gauge-card">
+            <div className="elpatron-gauge-top">
+              <div>
+                <span className="nibe-metric-label">Marginal till elpatronstart (värme)</span>
+                <div className="elpatron-gauge-headline">
+                  <strong className={`mono ${gaugeTone}`}>
+                    {elpatronActive
+                      ? `Elpatron aktiv (${nibe.electricalAdditionKw?.toFixed(1)} kW)`
+                      : `${marginDm} GM kvar`}
+                  </strong>
+                  <span className="device-meta">
+                    Nu {Math.round(curDm)} GM · Startgräns {startDm} GM
+                    {nibe.settings?.startAdditionSource === 'default' ? ' (standard)' : ''}
+                  </span>
+                </div>
+              </div>
+              <span className={`tone-tag ${gaugeTone}`}>{progressPct} %</span>
+            </div>
+
+            <div className="meter-track" style={{ height: 8 }}>
+              <div className={`meter-fill ${gaugeTone}`} style={{ width: `${progressPct}%` }} />
+            </div>
+          </div>
+
+          {/* Current NIBE Settings Grid */}
+          <div className="settings-mini-grid">
+            <div className="settings-mini-cell">
+              <span>Start tillsats</span>
+              <strong className="mono">{startDm} GM</strong>
+            </div>
+            <div className="settings-mini-cell">
+              <span>Differens tillsats</span>
+              <strong className="mono">
+                {nibe.settings?.diffAdditionDm != null ? `${nibe.settings.diffAdditionDm} GM` : '—'}
+              </strong>
+            </div>
+            <div className="settings-mini-cell">
+              <span>Max eleffekt</span>
+              <strong className="mono">
+                {nibe.settings?.maxAdditionKw != null
+                  ? `${nibe.settings.maxAdditionKw.toFixed(1).replace('.', ',')} kW`
+                  : '—'}
+              </strong>
+            </div>
+            <div className="settings-mini-cell">
+              <span>Varmvattenläge</span>
+              <strong>{nibe.settings?.hotWaterDemandLabel ?? '—'}</strong>
+            </div>
+            <div className="settings-mini-cell">
+              <span>Värmekurva</span>
+              <strong className="mono">
+                {nibe.heatingCurve ?? '—'} ({(nibe.curveOffset ?? 0) >= 0 ? `+${nibe.curveOffset ?? 0}` : nibe.curveOffset})
+              </strong>
+            </div>
+            <div className="settings-mini-cell">
+              <span>Drifttid tillsats</span>
+              <strong className="mono">
+                {nibe.settings?.additionHoursTotal != null
+                  ? `${nibe.settings.additionHoursTotal} h`
+                  : `${nibe.settings?.elpatronMinutesToday ?? 0} min idag`}
+              </strong>
+            </div>
+          </div>
+
+          {nibe.settings?.additionHoursHeating != null && nibe.settings?.additionHoursHotWater != null && (
+            <div className="subtle-hint">
+              <span>
+                Total elpatrondrift (myUplink):{' '}
+                <strong>{nibe.settings.additionHoursHeating} h värme</strong> ·{' '}
+                <strong>{nibe.settings.additionHoursHotWater} h varmvatten</strong>.
+              </span>
+            </div>
+          )}
+
+          {/* Logged Elpatron Activations */}
+          <div className="elpatron-events-box">
+            <div className="elpatron-events-header">
+              <span>Historik · Elpatron-starter (värme &amp; vatten)</span>
+              <span className="mono">
+                Idag: {nibe.settings?.elpatronMinutesToday ?? 0} min (~
+                {(nibe.settings?.elpatronKwhToday ?? 0).toFixed(2).replace('.', ',')} kWh)
+              </span>
+            </div>
+
+            {nibe.settings?.recentElpatronEvents?.length ? (
+              <div className="elpatron-event-list">
+                {nibe.settings.recentElpatronEvents.slice(0, 5).map((ev) => (
+                  <div className="elpatron-event-row" key={`${ev.startedAt}-${ev.mode}`}>
+                    <div>
+                      <strong>{ev.mode}</strong>
+                      <span className="device-meta">
+                        {' '}
+                        · {formatEventTime(ev.startedAt)}
+                        {ev.endedAt ? `–${formatTimeHM(ev.endedAt)}` : ' (pågår nu)'}
+                      </span>
+                    </div>
+                    <div className="device-pills">
+                      <span className="device-pill">{ev.durationMinutes} min</span>
+                      <span className="device-pill">
+                        max {ev.maxKw.toFixed(1).replace('.', ',')} kW
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="subtle-hint">
+                <span>
+                  Inga elpatron-starter loggade än — panelen loggar automatiskt så fort elpatronen
+                  går igång för värme eller varmvatten.
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {nibe.connected && nibe.indoorHumidity == null && status.nibeModbusConnected && (
-        <div className="subtle-hint">
-          <Thermometer size={13} />
-          <span>
-            Saknar du luftfuktighet från trådlösa givaren? Exportera register-CSV via USB i meny{' '}
-            <code>7.5.9</code> och ange <code>NIBE_MODBUS_HUMIDITY_REG</code> i{' '}
-            <code>.env.local</code>.
-          </span>
+      {activeTab === 'autopilot' && (
+        <div className="nibe-subpanel">
+          <div className="autopilot-header-box">
+            <div>
+              <strong style={{ display: 'block', fontSize: '0.9rem' }}>
+                NIBE S735-4 Autopilot ({autopilot.activeAction})
+              </strong>
+              <span className="device-meta">{autopilot.lastDecisionReason}</span>
+            </div>
+
+            <button
+              id="btn-autopilot-toggle"
+              type="button"
+              className={`icon-btn ${autopilot.config.enabled ? 'is-primary' : ''}`}
+              onClick={() => onUpdateAutopilot({ enabled: !autopilot.config.enabled })}
+            >
+              <ShieldCheck size={14} />
+              {autopilot.config.enabled ? 'Aktiv — Slå av' : 'Aktivera'}
+            </button>
+          </div>
+
+          <div className="autopilot-rules">
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={autopilot.config.hotWaterBoostEnabled}
+                onChange={(e) => onUpdateAutopilot({ hotWaterBoostEnabled: e.target.checked })}
+              />
+              <div>
+                <strong>Kompressor-säker varmvattenboost (Lyx, reg 56)</strong>
+                <span>
+                  Laddar varmvatten via kompressorn vid mycket billigt pris eller solöverskott (≥
+                  {autopilot.config.solarExportThresholdW} W) utan att tvinga elpatronen.
+                </span>
+              </div>
+            </label>
+
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={autopilot.config.allowElpatronBoost}
+                onChange={(e) => onUpdateAutopilot({ allowElpatronBoost: e.target.checked })}
+              />
+              <div>
+                <strong>Tillåt &quot;Extra varmvatten&quot; (reg 697 — kan använda elpatron)</strong>
+                <span>
+                  Avstängd som standard. Slå bara på om du vill värma över 60 °C med elpatron vid
+                  extremt billiga nattpriser.
+                </span>
+              </div>
+            </label>
+
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={autopilot.config.peakShavingEnabled}
+                onChange={(e) => onUpdateAutopilot({ peakShavingEnabled: e.target.checked })}
+              />
+              <div>
+                <strong>Mild topp-sparning (-1 kurva vid mycket dyrt elpris)</strong>
+                <span>
+                  Sänker bara om innetemp ≥ {autopilot.config.minIndoorTemp} °C och gradminuter &gt;{' '}
+                  {autopilot.config.minDegreeMinutes} GM (återställs automatiskt).
+                </span>
+              </div>
+            </label>
+          </div>
+
+          <div className="autopilot-guards-row">
+            <label className="guard-field">
+              <span>Min innetemp (°C)</span>
+              <input
+                className="field-input"
+                style={{ width: 78 }}
+                type="number"
+                step={0.5}
+                min={18}
+                max={23}
+                value={autopilot.config.minIndoorTemp}
+                onChange={(e) =>
+                  onUpdateAutopilot({ minIndoorTemp: Number(e.target.value) || 20.5 })
+                }
+              />
+            </label>
+            <label className="guard-field">
+              <span>Min gradminuter</span>
+              <input
+                className="field-input"
+                style={{ width: 84 }}
+                type="number"
+                step={50}
+                min={-650}
+                max={-150}
+                value={autopilot.config.minDegreeMinutes}
+                onChange={(e) =>
+                  onUpdateAutopilot({ minDegreeMinutes: Number(e.target.value) || -400 })
+                }
+              />
+            </label>
+            <button
+              id="btn-autopilot-eval"
+              type="button"
+              className="icon-btn"
+              onClick={onEvaluateAutopilot}
+            >
+              Utvärdera nu
+            </button>
+          </div>
+
+          {autopilot.log.length > 0 && (
+            <div className="elpatron-events-box">
+              <div className="elpatron-events-header">
+                <span>Senaste autopilot-händelser</span>
+              </div>
+              <div className="elpatron-event-list">
+                {autopilot.log.slice(0, 3).map((entry) => (
+                  <div className="elpatron-event-row" key={`${entry.timestamp}-${entry.action}`}>
+                    <div>
+                      <strong>{entry.action}</strong>
+                      <span className="device-meta"> · {entry.reason}</span>
+                    </div>
+                    <span className="device-pill">{formatTimeHM(entry.timestamp)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

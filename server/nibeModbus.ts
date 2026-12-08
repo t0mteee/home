@@ -26,8 +26,10 @@ const REGISTERS: Record<string, RegisterDef> = {
   degreeMinutes: { address: 11, fc: 3, scale: 10, signed: true }, // DM
   heatingCurve: { address: 26, fc: 3, scale: 1, signed: true }, // Heating curve
   curveOffset: { address: 30, fc: 3, scale: 1, signed: true }, // Curve offset (-10..+10)
+  hotWaterDemand: { address: 56, fc: 3, scale: 1, signed: false }, // 0=Ekonomi, 1=Normal, 2=Lyx, 4=Smart
   moreHotWater: { address: 697, fc: 3, scale: 1, signed: false }, // 0=Off, 3=3h, 6=6h, 12=12h, 24=24h
   priority: { address: 1028, fc: 4, scale: 1, signed: false }, // 10=Off, 20=HW, 30=Heat, 40=Pool, 60=Cool
+  activeAdditionSteps: { address: 1029, fc: 4, scale: 1, signed: false }, // Active add. heat steps
   compressorHz: { address: 1046, fc: 4, scale: 10, signed: false }, // Inverter frequency (Hz * 10)
   electricalAdditionKw: { address: 1027, fc: 4, scale: 100, signed: false }, // kW * 100
 };
@@ -41,6 +43,13 @@ const PRIORITY_LABELS: Record<number, string> = {
   30: 'Uppvärmning',
   40: 'Pool',
   60: 'Kyla',
+};
+
+export const HOT_WATER_DEMAND_LABELS: Record<number, string> = {
+  0: 'Ekonomi',
+  1: 'Normal',
+  2: 'Lyx',
+  4: 'Smart',
 };
 
 let txCounter = 1;
@@ -105,7 +114,6 @@ function writeSingleHoldingRegister(
 ): Promise<{ ok: boolean; exceptionCode?: number }> {
   return new Promise((resolve) => {
     const txId = (txCounter = (txCounter % 65000) + 1);
-    // Use FC06 (Write Single Register)
     const unsignedVal = value < 0 ? 0x10000 + value : value;
     const req = Buffer.alloc(12);
     req.writeUInt16BE(txId, 0);
@@ -152,7 +160,6 @@ function decodeValue(raw: number | null, def: RegisterDef): number | null {
 
 function decodeHumidity(raw: number | null): number | null {
   if (raw === null || raw === 0x8000 || raw === 0xffff) return null;
-  // NIBE reports humidity either as RH * 10 (e.g. 425 -> 42.5%) or RH * 1 (e.g. 42 -> 42%)
   if (raw >= 50 && raw <= 1000) {
     const val = Number((raw / 10).toFixed(1));
     if (val >= 5 && val <= 100) return val;
@@ -224,7 +231,7 @@ export async function readNibeModbus(
           : CANDIDATE_HUMIDITY_REGS;
 
         for (const reg of regsToTry) {
-          const rawHum = await readSingleRegister(socket, cfg.unitId, 4, reg, 700);
+          const rawHum = await readSingleRegister(socket, cfg.unitId, 4, reg, 650);
           const decoded = decodeHumidity(rawHum);
           if (decoded !== null) {
             indoorHumidity = decoded;
@@ -240,11 +247,21 @@ export async function readNibeModbus(
         const deltaT =
           supply != null && ret != null ? Number((supply - ret).toFixed(1)) : null;
 
-        // Sanity check curve offset (if NIBE firmware uses x10 scaling, e.g. -20..+20 vs -10..+10)
         let curveOffset = values.curveOffset;
         if (curveOffset != null && Math.abs(curveOffset) > 15) {
           curveOffset = Number((curveOffset / 10).toFixed(1));
         }
+
+        const hwDemandRaw =
+          values.hotWaterDemand != null &&
+          [0, 1, 2, 4].includes(Math.round(values.hotWaterDemand))
+            ? Math.round(values.hotWaterDemand)
+            : null;
+
+        const activeSteps =
+          values.activeAdditionSteps != null && values.activeAdditionSteps >= 0 && values.activeAdditionSteps <= 20
+            ? Math.round(values.activeAdditionSteps)
+            : null;
 
         const result: NibeTelemetry = {
           source: 'nibe_modbus',
@@ -274,6 +291,24 @@ export async function readNibeModbus(
               ? Math.round(values.moreHotWater)
               : null,
           operatingMode: prioCode != null ? (PRIORITY_LABELS[prioCode] ?? `Kod ${prioCode}`) : 'Aktiv',
+          settings: {
+            startAdditionDm: null,
+            startAdditionSource: 'default',
+            diffAdditionDm: null,
+            maxAdditionKw: null,
+            additionBlocked: null,
+            hotWaterDemand: hwDemandRaw,
+            hotWaterDemandLabel:
+              hwDemandRaw != null ? (HOT_WATER_DEMAND_LABELS[hwDemandRaw] ?? null) : null,
+            activeAdditionSteps: activeSteps,
+            additionHoursTotal: null,
+            additionHoursHeating: null,
+            additionHoursHotWater: null,
+            marginToAdditionDm: null,
+            elpatronMinutesToday: 0,
+            elpatronKwhToday: 0,
+            recentElpatronEvents: [],
+          },
           lastUpdated: new Date().toISOString(),
         };
 
@@ -286,19 +321,19 @@ export async function readNibeModbus(
   });
 }
 
+export type NibeControlCommand =
+  | { type: 'hot_water'; hours: number }
+  | { type: 'hot_water_demand'; mode: 0 | 1 | 2 | 4 }
+  | { type: 'curve_offset'; offset: number }
+  | { type: 'block_addition'; block: boolean };
+
 export async function writeNibeControl(
   cfg: ModbusConfig,
-  command: { type: 'hot_water'; hours: number } | { type: 'curve_offset'; offset: number },
+  command: NibeControlCommand,
 ): Promise<{ ok: boolean; error?: string }> {
-  const address = command.type === 'hot_water' ? 697 : 30;
-  const rawValue =
-    command.type === 'hot_water'
-      ? Math.max(0, Math.min(24, Math.round(command.hours)))
-      : Math.max(-10, Math.min(10, Math.round(command.offset)));
-
   return new Promise((resolve) => {
     const socket = new net.Socket();
-    socket.setTimeout(3000);
+    socket.setTimeout(3500);
 
     const fail = (error: string) => {
       socket.destroy();
@@ -310,7 +345,32 @@ export async function writeNibeControl(
 
     socket.connect(cfg.port, cfg.host, async () => {
       try {
-        const res = await writeSingleHoldingRegister(socket, cfg.unitId, address, rawValue);
+        let res: { ok: boolean; exceptionCode?: number };
+
+        if (command.type === 'block_addition') {
+          // NIBE S-series AUX over Modbus: reg 2740 = AUX ID (3 = block additional heat), reg 2741 = 1/0
+          const r1 = await writeSingleHoldingRegister(socket, cfg.unitId, 2740, 3);
+          if (!r1.ok) {
+            res = r1;
+          } else {
+            res = await writeSingleHoldingRegister(socket, cfg.unitId, 2741, command.block ? 1 : 0);
+          }
+        } else {
+          const address =
+            command.type === 'hot_water'
+              ? 697
+              : command.type === 'hot_water_demand'
+                ? 56
+                : 30;
+          const rawValue =
+            command.type === 'hot_water'
+              ? Math.max(0, Math.min(24, Math.round(command.hours)))
+              : command.type === 'hot_water_demand'
+                ? command.mode
+                : Math.max(-10, Math.min(10, Math.round(command.offset)));
+          res = await writeSingleHoldingRegister(socket, cfg.unitId, address, rawValue);
+        }
+
         socket.end();
         cachedNibe = null; // Force fresh read next request
         if (!res.ok) {

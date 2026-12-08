@@ -14,11 +14,18 @@ export interface AppConfig {
   tibberClientId: string;
   tibberClientSecret: string;
   tibberRedirectUri: string;
+  tibberAppEmail: string;
+  tibberAppPassword: string;
   mainFuseAmps: number;
   nibeModbusHost: string;
   nibeModbusPort: number;
   nibeModbusUnitId: number;
   nibeModbusHumidityRegister: number | null;
+  nibeStartAdditionDm: number | null;
+  myUplinkClientId: string;
+  myUplinkClientSecret: string;
+  myUplinkRedirectUri: string;
+  growattGrottUrl: string;
   solarLat: number;
   solarLon: number;
   solarLocationLabel: string;
@@ -36,7 +43,7 @@ function parseNumber(val: string | undefined, fallback: number): number {
 function parseOptionalInt(val: string | undefined): number | null {
   if (!val || !val.trim()) return null;
   const n = Number(val);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  return Number.isInteger(n) ? n : null;
 }
 
 export function loadConfig(): AppConfig {
@@ -52,17 +59,26 @@ export function loadConfig(): AppConfig {
     tibberClientId: (process.env.TIBBER_CLIENT_ID ?? '').trim(),
     tibberClientSecret: (process.env.TIBBER_CLIENT_SECRET ?? '').trim(),
     tibberRedirectUri: (
-      process.env.TIBBER_REDIRECT_URI ?? 'http://localhost:3050/api/auth/tibber/callback'
+      process.env.TIBBER_REDIRECT_URI ?? 'http://192.168.1.29:3050/api/auth/tibber/callback'
     ).trim(),
+    tibberAppEmail: (process.env.TIBBER_APP_EMAIL ?? '').trim(),
+    tibberAppPassword: (process.env.TIBBER_APP_PASSWORD ?? '').trim(),
     mainFuseAmps: parseNumber(process.env.HOME_MAIN_FUSE_AMPS, 20),
     nibeModbusHost: (process.env.NIBE_MODBUS_HOST ?? '').trim(),
     nibeModbusPort: parseNumber(process.env.NIBE_MODBUS_PORT, 502),
     nibeModbusUnitId: parseNumber(process.env.NIBE_MODBUS_UNIT_ID, 1),
     nibeModbusHumidityRegister: parseOptionalInt(process.env.NIBE_MODBUS_HUMIDITY_REG),
-    // Default coordinates (central Sweden) + 4.0 kWp matching Growatt MOD 4000TL3-XH; override in .env.local
-    solarLat: parseNumber(process.env.SOLAR_LAT, 59.33),
-    solarLon: parseNumber(process.env.SOLAR_LON, 18.07),
-    solarLocationLabel: (process.env.SOLAR_LOCATION_LABEL ?? 'Sverige').trim(),
+    nibeStartAdditionDm: parseOptionalInt(process.env.NIBE_START_ADDITION_DM),
+    myUplinkClientId: (process.env.MYUPLINK_CLIENT_ID ?? '').trim(),
+    myUplinkClientSecret: (process.env.MYUPLINK_CLIENT_SECRET ?? '').trim(),
+    myUplinkRedirectUri: (
+      process.env.MYUPLINK_REDIRECT_URI ?? 'http://192.168.1.29:3050/api/auth/myuplink/callback'
+    ).trim(),
+    growattGrottUrl: (process.env.GROTT_URL ?? '').trim().replace(/\/+$/, ''),
+    // Default coordinates: Katjavägen 3, Fjärås (Halland) + 4.0 kWp Growatt MOD 4000TL3-XH
+    solarLat: parseNumber(process.env.SOLAR_LAT, 57.4591),
+    solarLon: parseNumber(process.env.SOLAR_LON, 12.1751),
+    solarLocationLabel: (process.env.SOLAR_LOCATION_LABEL ?? 'Fjärås').trim(),
     solarKwp: parseNumber(process.env.SOLAR_KWP, 4.0),
     solarTilt: parseNumber(process.env.SOLAR_TILT, 30),
     // Open-Meteo azimuth: 0 = South, -90 = East, 90 = West

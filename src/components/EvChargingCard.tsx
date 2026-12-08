@@ -1,5 +1,5 @@
-import { BatteryCharging, Car, Link2, PlugZap } from 'lucide-react';
-import type { ConnectedDevice, IntegrationStatus } from '../../shared/types';
+import { Award, BatteryCharging, Car, Link2, PlugZap } from 'lucide-react';
+import type { ConnectedDevice, IntegrationStatus, TibberGridRewards } from '../../shared/types';
 import {
   formatPower,
   formatPrice,
@@ -13,6 +13,7 @@ interface EvChargingCardProps {
   chargers: ConnectedDevice[];
   otherDevices: ConnectedDevice[];
   status: IntegrationStatus;
+  gridRewards: TibberGridRewards;
   cheapestWindow: CheapestWindow | null;
   priceUnit: PriceUnitMode;
 }
@@ -22,6 +23,7 @@ export function EvChargingCard({
   chargers,
   otherDevices,
   status,
+  gridRewards,
   cheapestWindow,
   priceUnit,
 }: EvChargingCardProps) {
@@ -31,11 +33,11 @@ export function EvChargingCard({
   );
 
   return (
-    <section className="panel" aria-label="Elbil och laddbox">
+    <section className="panel" aria-label="Elbil, laddbox och Tibber Grid Rewards">
       <div className="panel-header">
         <div className="panel-title-group">
-          <span className="panel-eyebrow">Fordon & laddning · Tibber Data API</span>
-          <h2 className="panel-heading">Elbil & laddbox</h2>
+          <span className="panel-eyebrow">Fordon, laddning &amp; Grid Rewards · Tibber</span>
+          <h2 className="panel-heading">Elbil &amp; laddbox</h2>
         </div>
 
         <span className={`tone-tag ${anyCharging ? 'good' : 'neutral'}`}>
@@ -157,6 +159,66 @@ export function EvChargingCard({
           <span>Inga fordon eller laddboxar hittades på Tibber-kontot ännu.</span>
         </div>
       )}
+
+      {/* Tibber Grid Rewards (unofficial App API) */}
+      <div className={`grid-rewards-box ${gridRewards.delivering ? 'is-delivering' : ''}`}>
+        <div className="grid-rewards-top">
+          <div className="ev-identity">
+            <Award size={16} color={gridRewards.delivering ? 'var(--tone-good)' : 'var(--accent)'} />
+            <div className="device-info">
+              <span className="device-name">Tibber Grid Rewards</span>
+              <span className="device-meta">
+                {gridRewards.configured
+                  ? gridRewards.error
+                    ? gridRewards.error
+                    : gridRewards.stateReason || 'Stödtjänster via inofficiella Tibber App-API:t'
+                  : 'Lägg in TIBBER_APP_EMAIL & TIBBER_APP_PASSWORD i .env.local för live Grid Rewards.'}
+              </span>
+            </div>
+          </div>
+
+          <span
+            className={`tone-tag ${
+              gridRewards.delivering
+                ? 'good'
+                : gridRewards.connected
+                  ? 'neutral'
+                  : gridRewards.configured
+                    ? 'warn'
+                    : 'neutral'
+            }`}
+          >
+            {gridRewards.state}
+          </span>
+        </div>
+
+        {(gridRewards.rewardCurrentMonth != null || gridRewards.rewardAllTime != null) && (
+          <div className="grid-rewards-metrics">
+            {gridRewards.rewardCurrentMonth != null && (
+              <div className="grid-rewards-stat">
+                <span>Denna månad</span>
+                <strong className="mono good">
+                  +{gridRewards.rewardCurrentMonth.toFixed(0)} {gridRewards.currency}
+                </strong>
+              </div>
+            )}
+            {gridRewards.rewardAllTime != null && (
+              <div className="grid-rewards-stat">
+                <span>Totalt intjänat</span>
+                <strong className="mono">
+                  +{gridRewards.rewardAllTime.toFixed(0)} {gridRewards.currency}
+                </strong>
+              </div>
+            )}
+            {gridRewards.flexDevices.length > 0 && (
+              <div className="grid-rewards-stat">
+                <span>Flex-enheter</span>
+                <strong>{gridRewards.flexDevices.join(', ')}</strong>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {cheapestWindow && (
         <div className="stat-row">

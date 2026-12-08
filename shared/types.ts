@@ -73,7 +73,7 @@ export interface ConnectedDevice {
   brand: string;
   model: string;
   category: 'heat_pump' | 'thermostat' | 'charger' | 'vehicle' | 'meter' | 'inverter' | 'other';
-  source: 'tibber_data_api' | 'nibe_modbus' | 'demo';
+  source: 'tibber_data_api' | 'nibe_modbus' | 'growatt_local' | 'demo';
   online: boolean;
   lastUpdated?: string;
   metrics: NormalizedDeviceMetric[];
@@ -93,8 +93,35 @@ export interface NibeTip {
   detail: string;
 }
 
+export interface NibeElpatronEvent {
+  startedAt: string;
+  endedAt: string | null;
+  durationMinutes: number;
+  maxKw: number;
+  estimatedKwh: number;
+  mode: string; // e.g. 'Uppvärmning' | 'Varmvatten'
+}
+
+export interface NibeSettingsOverview {
+  startAdditionDm: number | null;
+  startAdditionSource: 'myuplink' | 'modbus' | 'config' | 'default';
+  diffAdditionDm: number | null;
+  maxAdditionKw: number | null;
+  additionBlocked: boolean | null;
+  hotWaterDemand: number | null; // 0=Ekonomi, 1=Normal, 2=Lyx, 4=Smart
+  hotWaterDemandLabel: string | null;
+  activeAdditionSteps: number | null;
+  additionHoursTotal: number | null;
+  additionHoursHeating: number | null;
+  additionHoursHotWater: number | null;
+  marginToAdditionDm: number | null; // positive = GM left before elpatron kicks in
+  elpatronMinutesToday: number;
+  elpatronKwhToday: number;
+  recentElpatronEvents: NibeElpatronEvent[];
+}
+
 export interface NibeTelemetry {
-  source: 'nibe_modbus' | 'tibber_data_api' | 'demo' | 'unconfigured';
+  source: 'nibe_modbus' | 'myuplink' | 'nibe_hybrid' | 'tibber_data_api' | 'demo' | 'unconfigured';
   connected: boolean;
   writable: boolean;
   name: string;
@@ -115,6 +142,7 @@ export interface NibeTelemetry {
   curveOffset: number | null;
   moreHotWaterHours: number | null;
   operatingMode: string | null;
+  settings?: NibeSettingsOverview;
   lastUpdated: string | null;
   error?: string;
 }
@@ -144,6 +172,73 @@ export interface SolarForecast {
   error?: string;
 }
 
+export interface TibberGridRewards {
+  configured: boolean;
+  connected: boolean;
+  delivering: boolean;
+  state: string;
+  stateReason: string | null;
+  rewardCurrentMonth: number | null;
+  rewardAllTime: number | null;
+  currency: string;
+  flexDevices: string[];
+  lastUpdated: string | null;
+  error?: string;
+}
+
+export interface EnergyStrategyItem {
+  id: string;
+  category: 'solar' | 'nibe' | 'ev' | 'price';
+  tone: 'good' | 'warn' | 'alert' | 'neutral';
+  title: string;
+  detail: string;
+  badge?: string;
+}
+
+export interface EnergyStrategy {
+  headline: string;
+  summary: string;
+  overallTone: 'good' | 'warn' | 'alert' | 'neutral';
+  items: EnergyStrategyItem[];
+  generatedAt: string;
+}
+
+export interface NibeAutopilotConfig {
+  enabled: boolean;
+  hotWaterBoostEnabled: boolean;
+  allowElpatronBoost: boolean;
+  peakShavingEnabled: boolean;
+  minIndoorTemp: number;
+  minDegreeMinutes: number;
+  solarExportThresholdW: number;
+}
+
+export interface NibeAutopilotLogEntry {
+  timestamp: string;
+  action: string;
+  reason: string;
+  tone: 'good' | 'warn' | 'neutral';
+}
+
+export interface NibeAutopilotStatus {
+  config: NibeAutopilotConfig;
+  activeAction: string;
+  lastEvaluatedAt: string | null;
+  lastDecisionReason: string;
+  log: NibeAutopilotLogEntry[];
+}
+
+export interface GrowattLocalStatus {
+  configured: boolean;
+  connected: boolean;
+  pvPowerW: number | null;
+  energyTodayKwh: number | null;
+  energyTotalKwh: number | null;
+  inverterTempC: number | null;
+  lastUpdated: string | null;
+  error?: string;
+}
+
 export interface IntegrationStatus {
   mode: 'live' | 'demo';
   tibberGraphqlConfigured: boolean;
@@ -154,8 +249,14 @@ export interface IntegrationStatus {
   tibberPulseLastError?: string | null;
   tibberDataApiConfigured: boolean;
   tibberDataApiConnected: boolean;
+  tibberAppConfigured: boolean;
+  tibberAppConnected: boolean;
   nibeModbusConfigured: boolean;
   nibeModbusConnected: boolean;
+  myUplinkConfigured: boolean;
+  myUplinkConnected: boolean;
+  growattLocalConfigured: boolean;
+  growattLocalConnected: boolean;
   warnings: string[];
 }
 
@@ -190,5 +291,9 @@ export interface DashboardSnapshot {
   };
   nibe: NibeTelemetry;
   solarForecast: SolarForecast;
+  gridRewards: TibberGridRewards;
+  strategy: EnergyStrategy;
+  autopilot: NibeAutopilotStatus;
+  growattLocal?: GrowattLocalStatus;
   devices: ConnectedDevice[];
 }

@@ -1,19 +1,34 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ConnectedDevice, DashboardSnapshot, NibeTelemetry } from '../shared/types.js';
+import type {
+  ConnectedDevice,
+  DashboardSnapshot,
+  NibeSettingsOverview,
+  NibeTelemetry,
+} from '../shared/types.js';
 import { loadConfig } from './config.js';
 import { getDemoSnapshot, nextDemoLiveMeasurement } from './demoData.js';
+import { fetchGrowattLocal } from './growattLocal.js';
+import { MyUplinkClient } from './myUplink.js';
+import { NibeAutopilotManager } from './nibeAutopilot.js';
+import { NibeElpatronTracker } from './nibeHistory.js';
 import { readNibeModbus, writeNibeControl } from './nibeModbus.js';
 import { fetchSolarForecast } from './solarForecast.js';
+import { buildEnergyStrategy } from './strategyEngine.js';
 import { TibberDataApiClient } from './tibberDataApi.js';
 import { clearTibberGraphqlCache, fetchTibberGraphqlOverview } from './tibberGraphql.js';
+import { TibberGridRewardsClient } from './tibberGridRewards.js';
 import { TibberPulseManager } from './tibberLive.js';
 
 const config = loadConfig();
 const app = express();
 const pulseManager = new TibberPulseManager();
 const dataApiClient = new TibberDataApiClient(config);
+const myUplinkClient = new MyUplinkClient(config);
+const gridRewardsClient = new TibberGridRewardsClient(config);
+const elpatronTracker = new NibeElpatronTracker(config.dataDir);
+const autopilotManager = new NibeAutopilotManager(config.dataDir);
 
 app.use(express.json());
 
@@ -39,6 +54,16 @@ function parseSolarOverrides(query: express.Request['query']): SolarOverrides {
     kwp: num(query.kwp),
     tilt: num(query.tilt),
     azimuth: num(query.azimuth),
+  };
+}
+
+function getModbusConfig() {
+  if (!config.nibeModbusHost) return null;
+  return {
+    host: config.nibeModbusHost,
+    port: config.nibeModbusPort,
+    unitId: config.nibeModbusUnitId,
+    humidityRegister: config.nibeModbusHumidityRegister,
   };
 }
 
@@ -94,17 +119,14 @@ async function buildLiveSnapshot(
     }
   }
 
-  const [modbusNibe, solarForecast] = await Promise.all([
-    config.nibeModbusHost
-      ? readNibeModbus(
-          {
-            host: config.nibeModbusHost,
-            port: config.nibeModbusPort,
-            unitId: config.nibeModbusUnitId,
-            humidityRegister: config.nibeModbusHumidityRegister,
-          },
-          forceRefresh,
-        )
+  const modbusCfg = getModbusConfig();
+  const [modbusNibe, myUplinkData, solarForecast, gridRewards, growattLocal] = await Promise.all([
+    modbusCfg ? readNibeModbus(modbusCfg, forceRefresh) : Promise.resolve(null),
+    myUplinkClient.isAuthenticated()
+      ? myUplinkClient.getTelemetry(forceRefresh).catch((err) => {
+          warnings.push(`myUplink: ${err instanceof Error ? err.message : 'Kunde inte hämta data'}`);
+          return null;
+        })
       : Promise.resolve(null),
     fetchSolarForecast(
       {
@@ -117,21 +139,65 @@ async function buildLiveSnapshot(
       },
       forceRefresh,
     ),
+    gridRewardsClient.refresh(forceRefresh),
+    fetchGrowattLocal(config.growattGrottUrl, forceRefresh),
   ]);
 
   const nibeModbusConnected = Boolean(modbusNibe?.connected);
+  const myUplinkConnected = Boolean(myUplinkData?.connected);
   if (modbusNibe && !modbusNibe.connected && modbusNibe.error) {
     warnings.push(modbusNibe.error);
   }
 
-  // Prefer local Modbus TCP for deep metrics, enrich with Data API if any field is missing
+  // Merge NIBE telemetry: Modbus TCP (real-time + writable) + myUplink v2 (wireless humidity & installer settings) + Tibber Data API fallback
   let nibe: NibeTelemetry;
   if (modbusNibe && modbusNibe.connected) {
+    const supply = modbusNibe.supplyTemp ?? myUplinkData?.supplyTemp ?? null;
+    const ret = modbusNibe.returnTemp ?? myUplinkData?.returnTemp ?? null;
     nibe = {
       ...modbusNibe,
-      indoorTemp: modbusNibe.indoorTemp ?? dataApiNibe?.indoorTemp ?? null,
-      indoorHumidity: modbusNibe.indoorHumidity ?? dataApiNibe?.indoorHumidity ?? null,
+      source: myUplinkConnected ? 'nibe_hybrid' : 'nibe_modbus',
+      model: myUplinkConnected
+        ? `Modbus TCP (${config.nibeModbusHost}) + myUplink`
+        : modbusNibe.model,
+      indoorTemp: modbusNibe.indoorTemp ?? myUplinkData?.indoorTemp ?? dataApiNibe?.indoorTemp ?? null,
+      indoorHumidity:
+        modbusNibe.indoorHumidity ?? myUplinkData?.indoorHumidity ?? dataApiNibe?.indoorHumidity ?? null,
+      outdoorTemp: modbusNibe.outdoorTemp ?? myUplinkData?.outdoorTemp ?? null,
+      hotWaterTemp: modbusNibe.hotWaterTemp ?? myUplinkData?.hotWaterTemp ?? null,
+      supplyTemp: supply,
+      returnTemp: ret,
+      deltaT: supply != null && ret != null ? Number((supply - ret).toFixed(1)) : modbusNibe.deltaT,
       targetTemp: modbusNibe.targetTemp ?? dataApiNibe?.targetTemp ?? null,
+      heatingCurve: modbusNibe.heatingCurve ?? myUplinkData?.heatingCurve ?? null,
+      curveOffset: modbusNibe.curveOffset ?? myUplinkData?.curveOffset ?? null,
+    };
+  } else if (myUplinkData && myUplinkData.connected) {
+    const supply = myUplinkData.supplyTemp;
+    const ret = myUplinkData.returnTemp;
+    nibe = {
+      source: 'myuplink',
+      connected: true,
+      writable: false,
+      name: myUplinkData.productName || 'NIBE S735-4',
+      model: 'myUplink API v2',
+      outdoorTemp: myUplinkData.outdoorTemp,
+      indoorTemp: myUplinkData.indoorTemp ?? dataApiNibe?.indoorTemp ?? null,
+      indoorHumidity: myUplinkData.indoorHumidity,
+      targetTemp: dataApiNibe?.targetTemp ?? null,
+      hotWaterTemp: myUplinkData.hotWaterTemp,
+      hotWaterChargingTemp: null,
+      supplyTemp: supply,
+      returnTemp: ret,
+      deltaT: supply != null && ret != null ? Number((supply - ret).toFixed(1)) : null,
+      compressorHz: myUplinkData.compressorHz,
+      electricalAdditionKw: myUplinkData.electricalAdditionKw,
+      degreeMinutes: myUplinkData.degreeMinutes,
+      heatingCurve: myUplinkData.heatingCurve,
+      curveOffset: myUplinkData.curveOffset,
+      moreHotWaterHours: null,
+      operatingMode: 'Aktiv (myUplink)',
+      lastUpdated: myUplinkData.lastUpdated,
     };
   } else if (dataApiNibe) {
     nibe = dataApiNibe;
@@ -164,6 +230,74 @@ async function buildLiveSnapshot(
     };
   }
 
+  // Record elpatron sample for persistent activation history
+  elpatronTracker.recordSample(nibe);
+  const elpatronHist = elpatronTracker.getSummary();
+
+  // Build NIBE settings & elpatron overview
+  const startAddDm =
+    myUplinkData?.startAdditionDm ?? config.nibeStartAdditionDm ?? -700;
+  const startAddSource: NibeSettingsOverview['startAdditionSource'] =
+    myUplinkData?.startAdditionDm != null
+      ? 'myuplink'
+      : config.nibeStartAdditionDm != null
+        ? 'config'
+        : 'default';
+  const marginToAdditionDm =
+    nibe.degreeMinutes != null ? Math.round(nibe.degreeMinutes - startAddDm) : null;
+
+  nibe.settings = {
+    startAdditionDm: startAddDm,
+    startAdditionSource: startAddSource,
+    diffAdditionDm: myUplinkData?.diffAdditionDm ?? 100,
+    maxAdditionKw: myUplinkData?.maxAdditionKw ?? 6.5,
+    additionBlocked: null,
+    hotWaterDemand: modbusNibe?.settings?.hotWaterDemand ?? myUplinkData?.hotWaterDemand ?? null,
+    hotWaterDemandLabel:
+      modbusNibe?.settings?.hotWaterDemandLabel ?? myUplinkData?.hotWaterDemandLabel ?? null,
+    activeAdditionSteps: modbusNibe?.settings?.activeAdditionSteps ?? null,
+    additionHoursTotal: myUplinkData?.additionHoursTotal ?? null,
+    additionHoursHeating: myUplinkData?.additionHoursHeating ?? null,
+    additionHoursHotWater: myUplinkData?.additionHoursHotWater ?? null,
+    marginToAdditionDm,
+    elpatronMinutesToday: elpatronHist.elpatronMinutesToday,
+    elpatronKwhToday: elpatronHist.elpatronKwhToday,
+    recentElpatronEvents: elpatronHist.recentElpatronEvents,
+  };
+
+  // Enrich Growatt inverter device with local ShineWiFi/Grott real-time watts if configured
+  const mergedDevices = dataApiDevices.map((d) => {
+    if (d.category === 'inverter' && growattLocal.connected) {
+      return {
+        ...d,
+        powerW: growattLocal.pvPowerW ?? d.powerW,
+        energyTodayKwh: growattLocal.energyTodayKwh ?? d.energyTodayKwh,
+        energyTotalKwh: growattLocal.energyTotalKwh ?? d.energyTotalKwh,
+        chargingStatus:
+          (growattLocal.pvPowerW ?? 0) > 20 ? 'Producerar (lokal Grott)' : d.chargingStatus,
+      };
+    }
+    return d;
+  });
+
+  if (growattLocal.connected && !mergedDevices.some((d) => d.category === 'inverter')) {
+    mergedDevices.push({
+      id: 'growatt-local',
+      name: 'Growatt MOD 4000TL3-XH',
+      brand: 'Growatt',
+      model: 'ShineWiFi / Grott',
+      category: 'inverter',
+      source: 'growatt_local',
+      online: true,
+      lastUpdated: growattLocal.lastUpdated ?? undefined,
+      powerW: growattLocal.pvPowerW,
+      energyTodayKwh: growattLocal.energyTodayKwh,
+      energyTotalKwh: growattLocal.energyTotalKwh,
+      chargingStatus: (growattLocal.pvPowerW ?? 0) > 20 ? 'Producerar' : 'Viloläge',
+      metrics: [],
+    });
+  }
+
   const latestLive = pulseManager.getLatest();
   const pulseLastError = pulseManager.getLastError();
   if (gqlConnected && gqlData && !gqlData.realTimeConsumptionEnabled) {
@@ -174,12 +308,23 @@ async function buildLiveSnapshot(
     warnings.push(pulseLastError);
   }
 
+  const strategy = buildEnergyStrategy({
+    currentPrice: gqlData?.currentPrice ?? null,
+    todayPrices: gqlData?.todayPrices ?? [],
+    tomorrowPrices: gqlData?.tomorrowPrices ?? [],
+    solarForecast,
+    nibe,
+    devices: mergedDevices,
+    live: latestLive,
+    gridRewards,
+  });
+
   return {
     generatedAt: new Date().toISOString(),
     home: {
       id: gqlData?.homeId ?? 'home',
-      name: gqlData?.homeName ?? 'Hemma',
-      address: gqlData?.address ?? '',
+      name: gqlData?.homeName ?? 'Katjavägen 3',
+      address: gqlData?.address ?? config.solarLocationLabel,
       currency: gqlData?.currency ?? 'SEK',
       mainFuseSize: gqlData?.mainFuseSize ?? config.mainFuseAmps,
     },
@@ -193,8 +338,14 @@ async function buildLiveSnapshot(
       tibberPulseLastError: pulseLastError,
       tibberDataApiConfigured: dataApiClient.isConfigured(),
       tibberDataApiConnected: dataApiConnected,
+      tibberAppConfigured: gridRewardsClient.isConfigured(),
+      tibberAppConnected: gridRewardsClient.isConnected(),
       nibeModbusConfigured: Boolean(config.nibeModbusHost),
       nibeModbusConnected,
+      myUplinkConfigured: myUplinkClient.isConfigured(),
+      myUplinkConnected,
+      growattLocalConfigured: Boolean(config.growattGrottUrl),
+      growattLocalConnected: growattLocal.connected,
       warnings,
     },
     prices: {
@@ -218,7 +369,11 @@ async function buildLiveSnapshot(
     },
     nibe,
     solarForecast,
-    devices: dataApiDevices,
+    gridRewards,
+    strategy,
+    autopilot: autopilotManager.getStatus(),
+    growattLocal,
+    devices: mergedDevices,
   };
 }
 
@@ -231,15 +386,20 @@ app.get('/api/health', (_req, res) => {
     tibberGraphqlConfigured: Boolean(config.tibberAccessToken),
     tibberDataApiConfigured: dataApiClient.isConfigured(),
     tibberDataApiAuthenticated: dataApiClient.isAuthenticated(),
+    tibberAppConfigured: gridRewardsClient.isConfigured(),
+    tibberAppConnected: gridRewardsClient.isConnected(),
     tibberPulseConnected: pulseManager.isConnected(),
     tibberPulseMessages: pulseManager.getMessageCount(),
     tibberPulseLastError: pulseManager.getLastError(),
     latestPowerW: pulseManager.getLatest()?.power ?? null,
     nibeModbusConfigured: Boolean(config.nibeModbusHost),
+    myUplinkConfigured: myUplinkClient.isConfigured(),
+    myUplinkAuthenticated: myUplinkClient.isAuthenticated(),
+    growattLocalConfigured: Boolean(config.growattGrottUrl),
+    autopilotEnabled: autopilotManager.getStatus().config.enabled,
   });
 });
 
-// Sanitized raw Tibber Data API devices payload to inspect vendor-specific fields (Growatt/XPENG/Zaptec)
 app.get('/api/debug/devices', async (_req, res) => {
   if (!dataApiClient.isAuthenticated()) {
     res.json({ authenticated: false, devices: [] });
@@ -253,6 +413,19 @@ app.get('/api/debug/devices', async (_req, res) => {
   }
 });
 
+app.get('/api/debug/myuplink', async (_req, res) => {
+  if (!myUplinkClient.isAuthenticated()) {
+    res.json({ authenticated: false, points: [] });
+    return;
+  }
+  try {
+    await myUplinkClient.getTelemetry(false);
+    res.json({ authenticated: true, points: myUplinkClient.getRawPointsDebug() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Fel vid hämtning' });
+  }
+});
+
 app.get('/api/overview', async (req, res) => {
   const forceRefresh = req.query.refresh === '1';
   const requestedDemo = req.query.demo === '1';
@@ -260,11 +433,16 @@ app.get('/api/overview', async (req, res) => {
   const solarOverrides = parseSolarOverrides(req.query);
 
   if (useDemo) {
-    const snap = getDemoSnapshot(config.mainFuseAmps);
+    const snap = getDemoSnapshot(config.mainFuseAmps, autopilotManager.getStatus());
     snap.status.tibberGraphqlConfigured = Boolean(config.tibberAccessToken);
     snap.status.tibberDataApiConfigured = dataApiClient.isConfigured();
     snap.status.tibberDataApiConnected = dataApiClient.isAuthenticated();
+    snap.status.tibberAppConfigured = gridRewardsClient.isConfigured();
+    snap.status.tibberAppConnected = gridRewardsClient.isConnected();
     snap.status.nibeModbusConfigured = Boolean(config.nibeModbusHost);
+    snap.status.myUplinkConfigured = myUplinkClient.isConfigured();
+    snap.status.myUplinkConnected = myUplinkClient.isAuthenticated();
+    snap.status.growattLocalConfigured = Boolean(config.growattGrottUrl);
     res.json(snap);
     return;
   }
@@ -279,27 +457,29 @@ app.get('/api/overview', async (req, res) => {
   }
 });
 
-// NIBE S735-4 local Modbus TCP write controls (More Hot Water & Curve Offset)
+// NIBE S735-4 local Modbus TCP write controls
 app.post('/api/nibe/control', async (req, res) => {
   if (demoModeForced) {
     res.json({ ok: true, demo: true });
     return;
   }
 
-  if (!config.nibeModbusHost) {
+  const modbusCfg = getModbusConfig();
+  if (!modbusCfg) {
     res.status(400).json({ ok: false, error: 'NIBE_MODBUS_HOST är inte konfigurerad i .env.local.' });
     return;
   }
 
-  const { type, hours, offset } = req.body ?? {};
-  const modbusCfg = {
-    host: config.nibeModbusHost,
-    port: config.nibeModbusPort,
-    unitId: config.nibeModbusUnitId,
-  };
+  const { type, hours, offset, mode, block } = req.body ?? {};
 
   if (type === 'hot_water' && typeof hours === 'number') {
     const result = await writeNibeControl(modbusCfg, { type: 'hot_water', hours });
+    res.status(result.ok ? 200 : 400).json(result);
+    return;
+  }
+
+  if (type === 'hot_water_demand' && (mode === 0 || mode === 1 || mode === 2 || mode === 4)) {
+    const result = await writeNibeControl(modbusCfg, { type: 'hot_water_demand', mode });
     res.status(result.ok ? 200 : 400).json(result);
     return;
   }
@@ -310,7 +490,59 @@ app.post('/api/nibe/control', async (req, res) => {
     return;
   }
 
+  if (type === 'block_addition' && typeof block === 'boolean') {
+    const result = await writeNibeControl(modbusCfg, { type: 'block_addition', block });
+    res.status(result.ok ? 200 : 400).json(result);
+    return;
+  }
+
   res.status(400).json({ ok: false, error: 'Ogiltigt styrkommando.' });
+});
+
+// NIBE S735-4 Safe Autopilot routes (D3)
+app.get('/api/nibe/autopilot', (_req, res) => {
+  res.json(autopilotManager.getStatus());
+});
+
+app.post('/api/nibe/autopilot', async (req, res) => {
+  const updated = autopilotManager.updateConfig(req.body ?? {});
+  if (updated.config.enabled) {
+    try {
+      const snap = demoModeForced
+        ? getDemoSnapshot(config.mainFuseAmps, updated)
+        : await buildLiveSnapshot(false);
+      const evaluated = await autopilotManager.evaluate({
+        isDemo: demoModeForced,
+        modbusCfg: getModbusConfig(),
+        nibe: snap.nibe,
+        currentPrice: snap.prices.current,
+        live: snap.live.latest,
+      });
+      res.json(evaluated);
+      return;
+    } catch {
+      // return updated config even if immediate eval fails
+    }
+  }
+  res.json(updated);
+});
+
+app.post('/api/nibe/autopilot/evaluate', async (_req, res) => {
+  try {
+    const snap = demoModeForced
+      ? getDemoSnapshot(config.mainFuseAmps, autopilotManager.getStatus())
+      : await buildLiveSnapshot(false);
+    const evaluated = await autopilotManager.evaluate({
+      isDemo: demoModeForced,
+      modbusCfg: getModbusConfig(),
+      nibe: snap.nibe,
+      currentPrice: snap.prices.current,
+      live: snap.live.latest,
+    });
+    res.json(evaluated);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Autopilot-fel' });
+  }
 });
 
 app.post('/api/mode', (req, res) => {
@@ -443,6 +675,52 @@ app.post('/api/auth/tibber/disconnect', (_req, res) => {
   res.json({ ok: true });
 });
 
+// --- myUplink API v2 OAuth2 Routes (D4) ---
+
+app.get('/api/auth/myuplink/login', (req, res) => {
+  try {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const url = myUplinkClient.createAuthorizeUrl(origin);
+    res.redirect(url);
+  } catch (err) {
+    res
+      .status(400)
+      .send(
+        err instanceof Error
+          ? err.message
+          : 'myUplink OAuth2 är inte konfigurerat i .env.local.',
+      );
+  }
+});
+
+app.get('/api/auth/myuplink/callback', async (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const error = typeof req.query.error === 'string' ? req.query.error : '';
+
+  if (error) {
+    res.redirect(`/?myuplink=error&reason=${encodeURIComponent(error)}`);
+    return;
+  }
+  if (!code || !state) {
+    res.redirect('/?myuplink=error&reason=missing_code');
+    return;
+  }
+
+  try {
+    await myUplinkClient.handleCallback(code, state);
+    res.redirect('/?myuplink=connected');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'callback_failed';
+    res.redirect(`/?myuplink=error&reason=${encodeURIComponent(msg)}`);
+  }
+});
+
+app.post('/api/auth/myuplink/disconnect', (_req, res) => {
+  myUplinkClient.disconnect();
+  res.json({ ok: true });
+});
+
 // Serve production Vite bundle when dist/ exists
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {
@@ -455,6 +733,25 @@ if (fs.existsSync(distDir)) {
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
+
+// Background 5-minute loop: record NIBE elpatron history & run Autopilot if enabled
+setInterval(async () => {
+  if (demoModeForced) return;
+  try {
+    const snap = await buildLiveSnapshot(false);
+    if (autopilotManager.getStatus().config.enabled) {
+      await autopilotManager.evaluate({
+        isDemo: false,
+        modbusCfg: getModbusConfig(),
+        nibe: snap.nibe,
+        currentPrice: snap.prices.current,
+        live: snap.live.latest,
+      });
+    }
+  } catch {
+    // non-fatal background loop error
+  }
+}, 5 * 60_000);
 
 // Start server
 const host = '0.0.0.0';
@@ -481,5 +778,9 @@ app.listen(config.port, host, () => {
       .catch((err) => {
         console.warn('[HomeEnergy] Initial Tibber warm-up failed:', err.message);
       });
+  }
+
+  if (gridRewardsClient.isConfigured() && !demoModeForced) {
+    gridRewardsClient.refresh(true).catch(() => {});
   }
 });

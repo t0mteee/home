@@ -1,6 +1,11 @@
-import { Cloud, Sun } from 'lucide-react';
+import { Cloud, Radio, Sun } from 'lucide-react';
 import { useMemo } from 'react';
-import type { ConnectedDevice, LiveMeasurement, SolarForecast } from '../../shared/types';
+import type {
+  ConnectedDevice,
+  GrowattLocalStatus,
+  LiveMeasurement,
+  SolarForecast,
+} from '../../shared/types';
 import { formatKwh, formatPower } from '../utils/format';
 
 interface SolarCardProps {
@@ -8,6 +13,7 @@ interface SolarCardProps {
   forecast: SolarForecast;
   latestLive: LiveMeasurement | null;
   monthProductionKwh: number;
+  growattLocal?: GrowattLocalStatus;
 }
 
 export function SolarCard({
@@ -15,19 +21,20 @@ export function SolarCard({
   forecast,
   latestLive,
   monthProductionKwh,
+  growattLocal,
 }: SolarCardProps) {
   const inverter = inverters[0] ?? null;
   const liveExportW = latestLive?.powerProduction ?? 0;
   const exportedTodayKwh = latestLive?.accumulatedProduction ?? null;
-  const inverterPowerW = inverter?.powerW ?? null;
+  const inverterPowerW = growattLocal?.connected
+    ? (growattLocal.pvPowerW ?? inverter?.powerW ?? null)
+    : (inverter?.powerW ?? null);
 
   const displayPower = formatPower(inverterPowerW ?? liveExportW);
 
-  // Split 48h forecast into today & tomorrow daylight slices for a crisp mini area chart
   const todayStr = forecast.hourly[0]?.time.slice(0, 10) ?? '';
   const chartHours = useMemo(() => {
     if (!forecast.hourly.length) return [];
-    // Show hours 06:00–20:00 across today & tomorrow (or all 48h compactly)
     return forecast.hourly;
   }, [forecast.hourly]);
 
@@ -67,22 +74,32 @@ export function SolarCard({
     <section className="panel" aria-label="Solceller och solprognos">
       <div className="panel-header">
         <div className="panel-title-group">
-          <span className="panel-eyebrow">Solceller & väderprognos</span>
+          <span className="panel-eyebrow">
+            Solceller &amp; prognos · {forecast.locationLabel || 'Fjärås'}
+          </span>
           <h2 className="panel-heading">
             {inverter ? `${inverter.brand} ${inverter.model || inverter.name}` : 'Solproduktion'}
           </h2>
         </div>
 
-        <span className={`tone-tag ${(inverterPowerW ?? liveExportW) > 50 ? 'good' : 'neutral'}`}>
-          {forecast.currentCloudCover != null ? (
-            <>
-              {forecast.currentCloudCover < 40 ? <Sun size={13} /> : <Cloud size={13} />}
-              Molnighet {forecast.currentCloudCover} %
-            </>
-          ) : (
-            inverter?.chargingStatus || 'Viloläge'
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {growattLocal?.connected && (
+            <span className="tone-tag good">
+              <Radio size={12} />
+              ShineWiFi lokal
+            </span>
           )}
-        </span>
+          <span className={`tone-tag ${(inverterPowerW ?? liveExportW) > 50 ? 'good' : 'neutral'}`}>
+            {forecast.currentCloudCover != null ? (
+              <>
+                {forecast.currentCloudCover < 40 ? <Sun size={13} /> : <Cloud size={13} />}
+                Molnighet {forecast.currentCloudCover} %
+              </>
+            ) : (
+              inverter?.chargingStatus || 'Viloläge'
+            )}
+          </span>
+        </div>
       </div>
 
       <div className="nibe-metrics-grid">
@@ -99,8 +116,8 @@ export function SolarCard({
           <span className="nibe-metric-label">Prognos idag</span>
           <span className="nibe-metric-val">{formatKwh(forecast.todayEstimatedKwh, 1)}</span>
           {peakTimeLabel && forecast.peakTodayKw > 0.05 && (
-            <span className="nibe-metric-sub">
-              Topp {forecast.peakTodayKw.toFixed(1).replace('.', ',')} kW ({peakTimeLabel})
+            <span className="nibe-metric-sub nowrap">
+              Topp {forecast.peakTodayKw.toFixed(1).replace('.', ',')} kW · {peakTimeLabel}
             </span>
           )}
         </div>
@@ -150,7 +167,7 @@ export function SolarCard({
               strokeLinejoin="round"
             />
             <text x="6" y={vbH - 4} fill="var(--ink-muted)" fontSize="10" fontFamily="var(--font-mono)">
-              Idag (Open-Meteo {forecast.kwp} kWp)
+              Idag ({forecast.locationLabel} · {forecast.kwp} kWp)
             </text>
             {midnightX != null && (
               <text
@@ -188,6 +205,16 @@ export function SolarCard({
           </strong>
         </div>
       </div>
+
+      {!growattLocal?.configured && (
+        <div className="subtle-hint">
+          <span>
+            Tips för ShineWiFi-dongel: vill du ha lokal realtids-watt utan molnfördröjning kan du
+            köra lätta <code>Grott</code>-containern på 192.168.1.29 och ange{' '}
+            <code>GROTT_URL</code> i <code>.env.local</code>.
+          </span>
+        </div>
+      )}
     </section>
   );
 }

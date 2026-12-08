@@ -4,11 +4,15 @@ import type {
   DailyConsumptionPoint,
   DashboardSnapshot,
   LiveMeasurement,
+  NibeAutopilotStatus,
   NibeTelemetry,
   PowerSample,
   PriceLevel,
   PricePoint,
+  SolarForecast,
+  TibberGridRewards,
 } from '../shared/types.js';
+import { buildEnergyStrategy } from './strategyEngine.js';
 
 // Realistic Swedish SE3 winter price curve (SEK/kWh incl. energy tax & VAT)
 const HOURLY_PROFILE_TODAY = [
@@ -51,7 +55,6 @@ function generateQuarterPrices(baseDate: Date, hourlyProfile: number[]): PricePo
         0,
         0,
       );
-      // Slight intra-hour ramp to show true 15-minute quarter variations
       const blend = base + (next - base) * (q / 4) * 0.45 + Math.sin(h * 1.7 + q) * 0.025;
       const total = Math.max(0.18, Number(blend.toFixed(4)));
       const tax = Number((0.43 + total * 0.2).toFixed(4));
@@ -90,7 +93,6 @@ function initDemoHistory() {
 
 export function nextDemoLiveMeasurement(): LiveMeasurement {
   initDemoHistory();
-  // Smooth realistic household + NIBE S735-4 inverter load variation
   const drift = (2550 - demoPower) * 0.08;
   const jitter = (Math.random() - 0.5) * 320;
   demoPower = Math.round(Math.max(720, Math.min(6200, demoPower + drift + jitter)));
@@ -99,7 +101,6 @@ export function nextDemoLiveMeasurement(): LiveMeasurement {
   demoAccumulatedKwh = Number((demoAccumulatedKwh + deltaKwh).toFixed(3));
   demoAccumulatedCost = Number((demoAccumulatedCost + deltaKwh * 1.08).toFixed(2));
 
-  // Distribute across 3 phases realistically (slightly uneven like a real Swedish villa)
   const totalAmps = demoPower / 230;
   const l1 = Number((totalAmps * 0.41).toFixed(1));
   const l2 = Number((totalAmps * 0.33).toFixed(1));
@@ -123,7 +124,7 @@ export function nextDemoLiveMeasurement(): LiveMeasurement {
     maxPower,
     accumulatedConsumption: demoAccumulatedKwh,
     accumulatedCost: demoAccumulatedCost,
-    accumulatedProduction: 0,
+    accumulatedProduction: 0.4,
     currency: 'SEK',
     currentL1: l1,
     currentL2: l2,
@@ -134,7 +135,10 @@ export function nextDemoLiveMeasurement(): LiveMeasurement {
   };
 }
 
-export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
+export function getDemoSnapshot(
+  mainFuseSize: number,
+  autopilotStatus: NibeAutopilotStatus,
+): DashboardSnapshot {
   initDemoHistory();
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -149,7 +153,6 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
   );
   const currentPrice = todayPrices[currentSlotIdx];
 
-  // Hourly consumption for completed hours today
   const hourly: ConsumptionPoint[] = [];
   for (let h = 0; h < now.getHours(); h++) {
     const from = new Date(today.getFullYear(), today.getMonth(), today.getDate(), h, 0, 0);
@@ -174,7 +177,6 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
     });
   }
 
-  // Last 7 days consumption
   const daily: DailyConsumptionPoint[] = [];
   const dailyKwhPattern = [42.4, 38.9, 46.1, 35.2, 40.8, 44.6, 39.3];
   for (let i = 7; i >= 1; i--) {
@@ -192,15 +194,20 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
     });
   }
 
+  const morningStart = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 6, 42, 0);
+  const morningEnd = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 7, 4, 0);
+  const yestStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 21, 15, 0);
+  const yestEnd = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 21, 31, 0);
+
   const nibe: NibeTelemetry = {
     source: 'demo',
     connected: true,
     writable: true,
     name: 'NIBE S735-4',
-    model: 'Frånluftsvärmepump (Demo)',
+    model: 'Modbus + myUplink (Demo)',
     outdoorTemp: -0.9,
     indoorTemp: 21.3,
-    indoorHumidity: 41.5,
+    indoorHumidity: 42.0,
     targetTemp: 21.0,
     hotWaterTemp: 52.8,
     hotWaterChargingTemp: 49.6,
@@ -214,6 +221,40 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
     curveOffset: 0,
     moreHotWaterHours: 0,
     operatingMode: 'Uppvärmning',
+    settings: {
+      startAdditionDm: -700,
+      startAdditionSource: 'myuplink',
+      diffAdditionDm: 100,
+      maxAdditionKw: 6.5,
+      additionBlocked: false,
+      hotWaterDemand: 1,
+      hotWaterDemandLabel: 'Normal',
+      activeAdditionSteps: 0,
+      additionHoursTotal: 14.5,
+      additionHoursHeating: 11.2,
+      additionHoursHotWater: 3.3,
+      marginToAdditionDm: 197,
+      elpatronMinutesToday: 22,
+      elpatronKwhToday: 0.73,
+      recentElpatronEvents: [
+        {
+          startedAt: morningStart.toISOString(),
+          endedAt: morningEnd.toISOString(),
+          durationMinutes: 22,
+          maxKw: 2.0,
+          estimatedKwh: 0.73,
+          mode: 'Uppvärmning',
+        },
+        {
+          startedAt: yestStart.toISOString(),
+          endedAt: yestEnd.toISOString(),
+          durationMinutes: 16,
+          maxKw: 3.0,
+          estimatedKwh: 0.8,
+          mode: 'Varmvatten',
+        },
+      ],
+    },
     lastUpdated: now.toISOString(),
   };
 
@@ -267,7 +308,6 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
     },
   ];
 
-  // Realistic winter Swedish solar forecast curve (09:00–14:30 daylight)
   const solarHourly = [];
   for (let dayOffset = 0; dayOffset < 2; dayOffset++) {
     const base = new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset);
@@ -288,14 +328,54 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
     }
   }
 
+  const solarForecast: SolarForecast = {
+    configured: true,
+    locationLabel: 'Fjärås',
+    kwp: 4.0,
+    tilt: 30,
+    azimuth: 0,
+    currentCloudCover: 55,
+    currentWeatherTemp: -0.9,
+    todayEstimatedKwh: 4.2,
+    tomorrowEstimatedKwh: 6.1,
+    peakTodayKw: 1.15,
+    peakTodayTime: solarHourly[12].time,
+    hourly: solarHourly,
+    fetchedAt: now.toISOString(),
+  };
+
+  const gridRewards: TibberGridRewards = {
+    configured: true,
+    connected: true,
+    delivering: false,
+    state: 'Redo för Grid Rewards',
+    stateReason: 'Väntar på stödtjänstsignal via Zaptec Go',
+    rewardCurrentMonth: 64.5,
+    rewardAllTime: 412.8,
+    currency: 'SEK',
+    flexDevices: ['XPENG G6', 'Zaptec Go'],
+    lastUpdated: now.toISOString(),
+  };
+
   const latest = nextDemoLiveMeasurement();
+
+  const strategy = buildEnergyStrategy({
+    currentPrice,
+    todayPrices,
+    tomorrowPrices,
+    solarForecast,
+    nibe,
+    devices,
+    live: latest,
+    gridRewards,
+  });
 
   return {
     generatedAt: now.toISOString(),
     home: {
       id: 'demo-home',
-      name: 'Hemma',
-      address: 'Demoläge — lägg in nycklar i .env.local',
+      name: 'Katjavägen 3',
+      address: 'Fjärås (Demoläge)',
       currency: 'SEK',
       mainFuseSize,
     },
@@ -309,10 +389,16 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
       tibberPulseLastError: null,
       tibberDataApiConfigured: false,
       tibberDataApiConnected: false,
+      tibberAppConfigured: false,
+      tibberAppConnected: false,
       nibeModbusConfigured: false,
       nibeModbusConnected: false,
+      myUplinkConfigured: false,
+      myUplinkConnected: false,
+      growattLocalConfigured: false,
+      growattLocalConnected: false,
       warnings: [
-        'Visar demoläge. Kopiera .env.example till .env.local och lägg in dina Tibber-nycklar för live-data.',
+        'Visar demoläge. Kopiera .env.example till .env.local och lägg in dina nycklar för live-data.',
       ],
     },
     prices: {
@@ -335,21 +421,10 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
       history: [...demoHistory],
     },
     nibe,
-    solarForecast: {
-      configured: true,
-      locationLabel: 'Sverige (Demo)',
-      kwp: 4.0,
-      tilt: 30,
-      azimuth: 0,
-      currentCloudCover: 55,
-      currentWeatherTemp: -0.9,
-      todayEstimatedKwh: 4.2,
-      tomorrowEstimatedKwh: 6.1,
-      peakTodayKw: 1.15,
-      peakTodayTime: solarHourly[12].time,
-      hourly: solarHourly,
-      fetchedAt: now.toISOString(),
-    },
+    solarForecast,
+    gridRewards,
+    strategy,
+    autopilot: autopilotStatus,
     devices,
   };
 }
