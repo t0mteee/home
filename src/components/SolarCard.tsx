@@ -157,13 +157,20 @@ export function SolarCard({
 
         <div className="nibe-metric">
           <span className="nibe-metric-label">
-            {inverter?.energyTodayKwh != null ? 'Producerat idag' : 'Sålt denna mån.'}
+            {(growattLocal?.energyTodayKwh ?? inverter?.energyTodayKwh) != null
+              ? 'Producerat idag'
+              : 'Sålt denna mån.'}
           </span>
           <span className="nibe-metric-val">
-            {inverter?.energyTodayKwh != null
-              ? formatKwh(inverter.energyTodayKwh, 1)
+            {(growattLocal?.energyTodayKwh ?? inverter?.energyTodayKwh) != null
+              ? formatKwh(growattLocal?.energyTodayKwh ?? inverter?.energyTodayKwh, 1)
               : formatKwh(monthProductionKwh, 1)}
           </span>
+          {growattLocal?.inverterTempC != null && (
+            <span className="nibe-metric-sub">
+              Växelriktare {growattLocal.inverterTempC.toFixed(1).replace('.', ',')} °C
+            </span>
+          )}
         </div>
       </div>
 
@@ -226,12 +233,19 @@ export function SolarCard({
           <span>Sålt denna månad</span>
           <strong>{formatKwh(monthProductionKwh, 1)}</strong>
         </div>
-        <div className="stat-cell">
-          <span>Anläggning</span>
-          <strong>
-            {forecast.kwp.toFixed(1).replace('.', ',')} kWp · {forecast.tilt}°
-          </strong>
-        </div>
+        {growattLocal?.energyTotalKwh != null ? (
+          <div className="stat-cell">
+            <span>Totalt producerat</span>
+            <strong>{Math.round(growattLocal.energyTotalKwh).toLocaleString('sv-SE')} kWh</strong>
+          </div>
+        ) : (
+          <div className="stat-cell">
+            <span>Anläggning</span>
+            <strong>
+              {forecast.kwp.toFixed(1).replace('.', ',')} kWp · {forecast.tilt}°
+            </strong>
+          </div>
+        )}
       </div>
 
       {!growattLocal?.connected && (

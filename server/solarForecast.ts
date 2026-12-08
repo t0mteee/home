@@ -17,7 +17,62 @@ interface CacheEntry {
 
 let cache: CacheEntry | null = null;
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
-const SYSTEM_PERFORMANCE_RATIO = 0.82; // Inverter + cable + temperature losses (~18%)
+const SYSTEM_PERFORMANCE_RATIO = 0.86; // Modern 3-phase inverter (~97%) + cable/soiling losses (~14% total)
+
+/**
+ * Calibrates today's solar forecast using real-time produced kWh from Growatt so the
+ * forecast never shows less than already-produced energy and adapts to real sky conditions.
+ */
+export function calibrateTodayForecast(
+  forecast: SolarForecast,
+  actualTodayKwh: number | null | undefined,
+): SolarForecast {
+  if (actualTodayKwh == null || !Number.isFinite(actualTodayKwh) || actualTodayKwh <= 0.05) {
+    return forecast;
+  }
+  if (!forecast.hourly.length) {
+    return {
+      ...forecast,
+      todayEstimatedKwh: Number(Math.max(forecast.todayEstimatedKwh, actualTodayKwh).toFixed(2)),
+    };
+  }
+
+  const now = new Date();
+  const curHour = now.getHours();
+  const curMinFrac = now.getMinutes() / 60;
+  const todayKey = forecast.hourly[0].time.slice(0, 10);
+  const todayHours = forecast.hourly.filter((h) => h.time.startsWith(todayKey));
+
+  let forecastSoFar = 0;
+  let forecastRemaining = 0;
+  for (const h of todayHours) {
+    const hr = Number(h.time.slice(11, 13));
+    if (!Number.isFinite(hr)) continue;
+    if (hr < curHour) {
+      forecastSoFar += h.estimatedKw;
+    } else if (hr === curHour) {
+      forecastSoFar += h.estimatedKw * curMinFrac;
+      forecastRemaining += h.estimatedKw * (1 - curMinFrac);
+    } else {
+      forecastRemaining += h.estimatedKw;
+    }
+  }
+
+  // Gently scale remaining hours based on actual-vs-model ratio (clamped to avoid wild swings)
+  const ratio =
+    forecastSoFar >= 0.5
+      ? Math.max(0.8, Math.min(1.4, actualTodayKwh / forecastSoFar))
+      : 1.0;
+
+  const adjustedToday = Number(
+    Math.max(actualTodayKwh, actualTodayKwh + forecastRemaining * ratio).toFixed(2),
+  );
+
+  return {
+    ...forecast,
+    todayEstimatedKwh: adjustedToday,
+  };
+}
 
 export async function fetchSolarForecast(
   params: SolarForecastParams,

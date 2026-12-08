@@ -14,7 +14,7 @@ import { MyUplinkClient } from './myUplink.js';
 import { NibeAutopilotManager } from './nibeAutopilot.js';
 import { NibeElpatronTracker } from './nibeHistory.js';
 import { readNibeModbus, writeNibeControl } from './nibeModbus.js';
-import { fetchSolarForecast } from './solarForecast.js';
+import { calibrateTodayForecast, fetchSolarForecast } from './solarForecast.js';
 import { buildEnergyStrategy } from './strategyEngine.js';
 import { TibberDataApiClient } from './tibberDataApi.js';
 import { clearTibberGraphqlCache, fetchTibberGraphqlOverview } from './tibberGraphql.js';
@@ -120,7 +120,7 @@ async function buildLiveSnapshot(
   }
 
   const modbusCfg = getModbusConfig();
-  const [modbusNibe, myUplinkData, solarForecast, gridRewards, growattLocal] = await Promise.all([
+  const [modbusNibe, myUplinkData, rawSolarForecast, gridRewards, growattLocal] = await Promise.all([
     modbusCfg ? readNibeModbus(modbusCfg, forceRefresh) : Promise.resolve(null),
     myUplinkClient.isAuthenticated()
       ? myUplinkClient.getTelemetry(forceRefresh).catch((err) => {
@@ -142,6 +142,12 @@ async function buildLiveSnapshot(
     gridRewardsClient.refresh(forceRefresh),
     fetchGrowattLocal(config.growattGrottUrl, config.dataDir, forceRefresh),
   ]);
+
+  const actualSolarTodayKwh =
+    growattLocal.energyTodayKwh ??
+    dataApiDevices.find((d) => d.category === 'inverter')?.energyTodayKwh ??
+    null;
+  const solarForecast = calibrateTodayForecast(rawSolarForecast, actualSolarTodayKwh);
 
   // Enrich Growatt inverter device with real-time local Grott watts & today's kWh when available
   if (growattLocal.configured && growattLocal.pvPowerW != null) {
