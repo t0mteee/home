@@ -17,7 +17,6 @@ export type WidgetId =
   | 'ev'
   | 'history'
   | 'calendar'
-  | 'weather'
   | 'appliances';
 
 export type WidgetSpan = 3 | 4 | 5 | 6 | 7 | 8 | 9 | 12;
@@ -37,8 +36,7 @@ export const WIDGET_TITLES: Record<WidgetId, string> = {
   solar: 'Solceller & prognos',
   ev: 'Elbil, laddbox & Grid Rewards',
   history: 'Förbrukningshistorik',
-  calendar: 'Familjekalender',
-  weather: 'Väder · SMHI',
+  calendar: 'Väder & kalender',
   appliances: 'Vitvaror · Siemens',
 };
 
@@ -50,8 +48,7 @@ export const DEFAULT_WIDGET_LAYOUT: WidgetConfig[] = [
   { id: 'solar', span: 6, collapsed: false, hidden: false },
   { id: 'ev', span: 6, collapsed: false, hidden: false },
   { id: 'history', span: 6, collapsed: false, hidden: false },
-  { id: 'weather', span: 6, collapsed: false, hidden: false },
-  { id: 'calendar', span: 6, collapsed: false, hidden: false },
+  { id: 'calendar', span: 12, collapsed: false, hidden: false },
   { id: 'appliances', span: 12, collapsed: false, hidden: false },
 ];
 

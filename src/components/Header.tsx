@@ -9,12 +9,19 @@ import {
   Sun,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { IntegrationStatus } from '../../shared/types';
+import type { IntegrationStatus, SmhiWeatherOverview } from '../../shared/types';
+import {
+  WeatherSymbolIcon,
+  compassDirection,
+  formatSignedTemp,
+  shortConditionLabel,
+} from './weatherUtils';
 
 interface HeaderProps {
   homeName: string;
   address: string;
   status: IntegrationStatus;
+  weather?: SmhiWeatherOverview;
   theme: 'dark' | 'light';
   isRefreshing: boolean;
   editLayout: boolean;
@@ -25,10 +32,26 @@ interface HeaderProps {
   onOpenSettings: () => void;
 }
 
+function deduplicateSubtitle(homeName: string, address: string): string {
+  const cleanName = homeName.trim();
+  const cleanAddr = address.trim();
+  if (!cleanAddr) return '';
+  if (!cleanName) return cleanAddr;
+  const lowerName = cleanName.toLowerCase();
+  const lowerAddr = cleanAddr.toLowerCase();
+  if (lowerAddr === lowerName) return '';
+  if (lowerAddr.startsWith(lowerName)) {
+    const remainder = cleanAddr.slice(cleanName.length).replace(/^[\s,·–-]+/, '').trim();
+    return remainder;
+  }
+  return cleanAddr;
+}
+
 export function Header({
   homeName,
   address,
   status,
+  weather,
   theme,
   isRefreshing,
   editLayout,
@@ -72,33 +95,51 @@ export function Header({
   });
 
   const isDemo = status.mode === 'demo';
-  const pulseLabel = isDemo
-    ? 'Demoläge'
-    : status.tibberPulseConnected
-      ? 'Pulse Live'
-      : status.tibberGraphqlConnected
-        ? 'Tibber API'
-        : 'Ej ansluten';
+  const subtitle = deduplicateSubtitle(homeName, address);
+  const currentWx = weather?.connected ? weather.current : null;
+  const windDir = compassDirection(currentWx?.windDirDeg ?? null);
 
   return (
     <header className="topbar">
       <div className="topbar-brand">
         <h1 className="topbar-title">{homeName}</h1>
-        {address && <span className="topbar-subtitle">{address}</span>}
+        {subtitle && <span className="topbar-subtitle">{subtitle}</span>}
       </div>
 
       <div className="topbar-right">
-        <div className="status-strip">
-          <span
-            id="connection-status-chip"
-            className={`status-chip ${
-              isDemo ? 'is-demo' : status.tibberPulseConnected || status.tibberGraphqlConnected ? 'is-live' : ''
-            }`}
+        {isDemo && (
+          <div className="status-strip">
+            <span id="connection-status-chip" className="status-chip is-demo">
+              <span className="status-dot" />
+              Demoläge
+            </span>
+          </div>
+        )}
+
+        {currentWx && (
+          <div
+            className="topbar-weather"
+            aria-label="Aktuellt väder från SMHI"
+            title={`SMHI · ${weather?.locationLabel || ''} · ${currentWx.symbolText}, ${formatSignedTemp(
+              currentWx.tempC,
+            )}${
+              currentWx.windMs != null
+                ? `, vind ${currentWx.windMs.toFixed(1).replace('.', ',')} m/s${
+                    windDir ? ` ${windDir}` : ''
+                  }${currentWx.gustMs != null ? ` (byar ${currentWx.gustMs.toFixed(0)} m/s)` : ''}`
+                : ''
+            }${currentWx.humidityPct != null ? `, ${currentWx.humidityPct} % RF` : ''}`}
           >
-            <span className="status-dot" />
-            {pulseLabel}
-          </span>
-        </div>
+            <WeatherSymbolIcon code={currentWx.symbolCode} size={17} />
+            <span className="topbar-wx-temp mono">{formatSignedTemp(currentWx.tempC)}</span>
+            <span className="topbar-wx-desc">{shortConditionLabel(currentWx.symbolText)}</span>
+            {currentWx.windMs != null && (
+              <span className="topbar-wx-wind mono">
+                {currentWx.windMs.toFixed(1).replace('.', ',')} m/s{windDir ? ` ${windDir}` : ''}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="clock-block" aria-label="Aktuell tid">
           <span className="clock-time">{timeStr}</span>

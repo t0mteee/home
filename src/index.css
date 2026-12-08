@@ -3476,112 +3476,106 @@ body {
 }
 
 /* ============================================================================
- * SMHI Weather Card (container-responsive across 1/4 .. full width & mobile)
+ * SMHI Weather in Header ("Just nu") + Integrated into Calendar Card
  * ============================================================================ */
 
-.wx-panel {
-  container-type: inline-size;
-  gap: 12px;
-}
-
-.wx-header {
-  gap: 10px;
-}
-
-.wx-now-badge {
+.topbar-weather {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
+  gap: 7px;
+  padding: 7px 12px;
   border-radius: var(--radius-md);
-  background: var(--surface-inset);
+  background: var(--surface);
   border: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.wx-now-text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
-}
-
-.wx-now-text strong {
-  font-size: 0.96rem;
-  color: var(--ink);
-}
-
-.wx-now-sub {
-  font-size: 0.7rem;
-  color: var(--ink-secondary);
-}
-
-.wx-empty-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px;
-  border-radius: var(--radius-md);
-  background: var(--surface-inset);
-  color: var(--ink-secondary);
   font-size: 0.82rem;
+  line-height: 1.1;
 }
 
-.wx-days-grid {
+.topbar-wx-temp {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+
+.topbar-wx-desc {
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.topbar-wx-wind {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+  .topbar-weather {
+    padding: 6px 9px;
+    gap: 5px;
+    font-size: 0.78rem;
+  }
+
+  .topbar-wx-wind {
+    display: none;
+  }
+}
+
+.calendar-panel-compact {
+  container-type: inline-size;
+}
+
+.cal-weather-section {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 10px;
-  flex: 1;
+  gap: 7px;
 }
 
-.wx-day-card {
+.cal-wx-day {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 7px 9px;
   border-radius: var(--radius-md);
   background: var(--surface-inset);
   border: 1px solid var(--border);
 }
 
-.wx-day-header {
+.cal-wx-day-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.wx-day-title {
+.cal-wx-day-label {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.wx-day-title strong {
-  display: block;
-  font-size: 0.88rem;
-  color: var(--ink);
-  line-height: 1.15;
-}
-
-.wx-day-date {
-  display: block;
+  align-items: baseline;
+  gap: 6px;
   font-size: 0.72rem;
   color: var(--ink-muted);
   text-transform: capitalize;
 }
 
-.wx-day-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.78rem;
+.cal-wx-day-label strong {
+  font-size: 0.76rem;
+  color: var(--ink);
+  font-weight: 700;
 }
 
-.wx-day-range {
+.cal-wx-day-meta {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
+  font-size: 0.72rem;
+}
+
+.cal-wx-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-weight: 600;
 }
 
@@ -3598,124 +3592,97 @@ body {
   color: var(--ink);
 }
 
-.wx-day-precip {
+.cal-wx-precip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 0.72rem;
+  gap: 2px;
+  font-size: 0.68rem;
   color: #38bdf8;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: 999px;
   background: rgba(56, 189, 248, 0.12);
 }
 
-[data-theme='light'] .wx-day-precip {
+[data-theme='light'] .cal-wx-precip {
   color: #0284c7;
   background: rgba(2, 132, 199, 0.1);
 }
 
-.wx-slots-row {
+.cal-wx-slots {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(var(--slot-count, 3), minmax(0, 1fr));
+  gap: 5px;
 }
 
-.wx-slot {
+.cal-wx-slot {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  padding: 8px 9px;
+  gap: 3px;
+  padding: 5px 7px;
   border-radius: var(--radius-sm);
   background: var(--surface);
   border: 1px solid var(--border);
   min-width: 0;
 }
 
-.wx-slot.is-past {
-  opacity: 0.56;
-}
-
-.wx-slot.is-next {
+.cal-wx-slot.is-next {
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.2);
 }
 
-.wx-slot-time {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  font-size: 0.71rem;
+.cal-wx-time {
+  font-size: 0.66rem;
   font-weight: 600;
   color: var(--ink-muted);
+  line-height: 1;
 }
 
-.wx-slot.is-next .wx-slot-time {
+.cal-wx-slot.is-next .cal-wx-time {
   color: var(--accent);
 }
 
-.wx-next-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-  flex-shrink: 0;
-}
-
-.wx-slot-main {
+.cal-wx-main {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 1px;
+  gap: 5px;
+  line-height: 1.1;
 }
 
-.wx-slot-temp {
-  font-size: 0.96rem;
+.cal-wx-main strong {
+  font-size: 0.84rem;
   font-weight: 700;
   color: var(--ink);
   letter-spacing: -0.02em;
 }
 
-.wx-slot-desc {
-  font-size: 0.7rem;
-  color: var(--ink-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.wx-slot-meta {
+.cal-wx-sub {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
-  margin-top: auto;
-  padding-top: 2px;
-  font-size: 0.67rem;
+  font-size: 0.63rem;
   color: var(--ink-muted);
+  line-height: 1.1;
 }
 
-.wx-meta-chip {
+.cal-wx-sub span {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   white-space: nowrap;
 }
 
-.wx-meta-chip.is-rain {
+.cal-wx-sub span.is-rain {
   color: #38bdf8;
 }
 
-[data-theme='light'] .wx-meta-chip.is-rain {
+[data-theme='light'] .cal-wx-sub span.is-rain {
   color: #0284c7;
 }
 
-.wx-slot-passed {
-  font-size: 0.72rem;
-  color: var(--ink-muted);
-  padding: 10px 0 6px;
+.calendar-agenda-grid.has-weather-above {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 
 /* Weather icon tints */
@@ -3755,31 +3722,28 @@ body {
   color: var(--tone-warn);
 }
 
-@container (min-width: 560px) {
-  .wx-days-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container (min-width: 540px) {
+  .cal-weather-section {
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   }
 }
 
-@container (max-width: 340px) {
-  .wx-day-card {
-    padding: 8px 9px;
+@container (max-width: 320px) {
+  .cal-wx-slot {
+    padding: 5px 5px;
   }
 
-  .wx-slots-row {
-    gap: 5px;
+  .cal-wx-main {
+    gap: 3px;
   }
 
-  .wx-slot {
-    padding: 6px 6px;
+  .cal-wx-main strong {
+    font-size: 0.78rem;
   }
 
-  .wx-slot-temp {
-    font-size: 0.84rem;
-  }
-
-  .wx-slot-desc {
-    font-size: 0.65rem;
+  .cal-wx-sub {
+    font-size: 0.6rem;
   }
 }
+
 

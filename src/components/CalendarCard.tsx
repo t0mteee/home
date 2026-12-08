@@ -1,9 +1,23 @@
-import { Calendar, Settings } from 'lucide-react';
-import type { CalendarEvent, CalendarOverview, IntegrationStatus } from '../../shared/types';
+import { Droplets, Settings, Wind } from 'lucide-react';
+import type {
+  CalendarEvent,
+  CalendarOverview,
+  IntegrationStatus,
+  SmhiWeatherDay,
+  SmhiWeatherOverview,
+  SmhiWeatherSlot,
+} from '../../shared/types';
 import { formatTimeHM } from '../utils/format';
+import {
+  WeatherSymbolIcon,
+  compassDirection,
+  formatShortTemp,
+  formatSignedTemp,
+} from './weatherUtils';
 
 interface CalendarCardProps {
   calendar?: CalendarOverview;
+  weather?: SmhiWeatherOverview;
   status: IntegrationStatus;
   onOpenSettings: () => void;
 }
@@ -31,11 +45,106 @@ function formatFullTooltip(ev: CalendarEvent): string {
   return [span, ev.title, ev.location].filter(Boolean).join(' · ');
 }
 
-export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardProps) {
+function UpcomingWeatherDay({
+  day,
+  slots,
+}: {
+  day: SmhiWeatherDay;
+  slots: SmhiWeatherSlot[];
+}) {
+  return (
+    <div className="cal-wx-day">
+      <div className="cal-wx-day-head">
+        <span className="cal-wx-day-label">
+          <strong>{day.label}</strong>
+          <span>{day.weekdayLabel}</span>
+        </span>
+        <span className="cal-wx-day-meta mono">
+          {day.minTempC != null && day.maxTempC != null && (
+            <span className="cal-wx-range" title="Min / Max under dygnet">
+              <span className="wx-temp-low">{formatShortTemp(day.minTempC)}</span>
+              <span className="wx-temp-sep">/</span>
+              <span className="wx-temp-high">{formatShortTemp(day.maxTempC)}</span>
+            </span>
+          )}
+          {day.totalPrecipMm > 0 && (
+            <span className="cal-wx-precip" title="Total nederbörd under dygnet">
+              <Droplets size={10} />
+              {day.totalPrecipMm.toFixed(1).replace('.', ',')} mm
+            </span>
+          )}
+        </span>
+      </div>
+
+      <div
+        className="cal-wx-slots"
+        style={{ '--slot-count': slots.length } as React.CSSProperties}
+      >
+        {slots.map((slot) => {
+          const showPrecip =
+            (slot.precipMm != null && slot.precipMm > 0) ||
+            (slot.precipProbPct != null && slot.precipProbPct >= 30);
+          return (
+            <div
+              key={`${day.date}-${slot.hour}`}
+              className={`cal-wx-slot ${slot.isNext ? 'is-next' : ''}`}
+              title={`${day.label} ${slot.label}: ${formatSignedTemp(slot.tempC)} · ${slot.symbolText}${
+                slot.windMs != null
+                  ? ` · Vind ${slot.windMs.toFixed(1).replace('.', ',')} m/s ${compassDirection(
+                      slot.windDirDeg,
+                    )}`
+                  : ''
+              }${
+                slot.precipMm != null && slot.precipMm > 0
+                  ? ` · ${slot.precipMm.toFixed(1).replace('.', ',')} mm`
+                  : ''
+              }`}
+            >
+              <span className="cal-wx-time mono">{slot.label}</span>
+              <div className="cal-wx-main">
+                <WeatherSymbolIcon code={slot.symbolCode} size={16} />
+                <strong className="mono">{formatSignedTemp(slot.tempC)}</strong>
+              </div>
+              <div className="cal-wx-sub mono">
+                {slot.windMs != null && (
+                  <span>
+                    <Wind size={10} />
+                    {slot.windMs.toFixed(0)} m/s
+                  </span>
+                )}
+                {showPrecip && (
+                  <span className="is-rain">
+                    <Droplets size={10} />
+                    {slot.precipMm != null && slot.precipMm > 0
+                      ? `${slot.precipMm.toFixed(1).replace('.', ',')}mm`
+                      : `${slot.precipProbPct}%`}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function CalendarCard({ calendar, weather, status, onOpenSettings }: CalendarCardProps) {
   const isLive = status.mode === 'live';
   const showSetup = isLive && !status.calendarConfigured;
   const events = calendar?.events ?? [];
-  const todayCount = calendar?.todayCount ?? 0;
+
+  // Only include upcoming (non-past) SMHI forecast slots for today & tomorrow
+  const upcomingWeatherDays: Array<{ day: SmhiWeatherDay; slots: SmhiWeatherSlot[] }> = [];
+  if (weather?.connected) {
+    for (const day of [weather.today, weather.tomorrow]) {
+      if (!day) continue;
+      const futureSlots = day.slots.filter((s) => !s.isPast && s.tempC != null);
+      if (futureSlots.length > 0) {
+        upcomingWeatherDays.push({ day, slots: futureSlots });
+      }
+    }
+  }
 
   const groups: Array<{ key: string; label: string; isToday: boolean; items: CalendarEvent[] }> = [];
   for (const ev of events.slice(0, 18)) {
@@ -50,22 +159,14 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
   }
 
   return (
-    <section className="panel calendar-panel-compact" aria-label="Familjekalender">
-      <div className="panel-header">
-        <span className="panel-title">
-          <Calendar size={13} />
-          {calendar?.calendarTitle || 'Familjekalender'}
-        </span>
-
-        <div className="appliances-header-badges">
-          {!showSetup && calendar?.connected && (
-            <span className={`tone-tag ${todayCount > 0 ? 'good' : 'neutral'}`}>
-              {todayCount > 0 ? `${todayCount} idag` : 'Lugnt idag'}
-            </span>
-          )}
-          {showSetup && <span className="tone-tag neutral">Ej kopplad</span>}
+    <section className="panel calendar-panel-compact" aria-label="Väderprognos och kalender">
+      {upcomingWeatherDays.length > 0 && (
+        <div className="cal-weather-section" aria-label="Kommande SMHI-väderprognos">
+          {upcomingWeatherDays.map(({ day, slots }) => (
+            <UpcomingWeatherDay key={day.date} day={day} slots={slots} />
+          ))}
         </div>
-      </div>
+      )}
 
       {showSetup ? (
         <div className="appliances-connect-box">
@@ -92,9 +193,13 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
           )}
 
           {groups.length === 0 ? (
-            <div className="subtle-hint">Inga kommande händelser de närmaste 14 dagarna.</div>
+            <div className="subtle-hint">Inga kommande händelser de närmaste 21 dagarna.</div>
           ) : (
-            <div className="calendar-agenda-grid">
+            <div
+              className={`calendar-agenda-grid ${
+                upcomingWeatherDays.length > 0 ? 'has-weather-above' : ''
+              }`}
+            >
               {groups.map((grp) => (
                 <div
                   key={grp.key}
