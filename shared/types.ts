@@ -111,6 +111,8 @@ export interface IntegrationStatus {
   tibberGraphqlConnected: boolean;
   tibberPulseConnected: boolean;
   tibberPulseEnabled: boolean;
+  tibberPulseMessages: number;
+  tibberPulseLastError?: string | null;
   tibberDataApiConfigured: boolean;
   tibberDataApiConnected: boolean;
   nibeModbusConfigured: boolean;
@@ -126,7 +128,6 @@ export interface DashboardSnapshot {
     address: string;
     currency: string;
     mainFuseSize: number;
-    peakTargetKw: number;
   };
   status: IntegrationStatus;
   prices: {
@@ -141,8 +142,7 @@ export interface DashboardSnapshot {
     daily: DailyConsumptionPoint[];
     monthTotalKwh: number;
     monthTotalCost: number;
-    topPeaks: PeakHour[];
-    topPeaksAverageKw: number;
+    monthAvgUnitPrice: number | null;
   };
   live: {
     latest: LiveMeasurement | null;

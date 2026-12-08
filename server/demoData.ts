@@ -5,7 +5,6 @@ import type {
   DashboardSnapshot,
   LiveMeasurement,
   NibeTelemetry,
-  PeakHour,
   PowerSample,
   PriceLevel,
   PricePoint,
@@ -135,7 +134,7 @@ export function nextDemoLiveMeasurement(): LiveMeasurement {
   };
 }
 
-export function getDemoSnapshot(mainFuseSize: number, peakTargetKw: number): DashboardSnapshot {
+export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
   initDemoHistory();
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -192,30 +191,6 @@ export function getDemoSnapshot(mainFuseSize: number, peakTargetKw: number): Das
       currency: 'SEK',
     });
   }
-
-  const topPeaks: PeakHour[] = [
-    {
-      from: new Date(today.getFullYear(), today.getMonth(), Math.max(1, today.getDate() - 3), 18, 0).toISOString(),
-      to: new Date(today.getFullYear(), today.getMonth(), Math.max(1, today.getDate() - 3), 19, 0).toISOString(),
-      consumption: 4.92,
-      cost: 8.65,
-    },
-    {
-      from: new Date(today.getFullYear(), today.getMonth(), Math.max(1, today.getDate() - 1), 17, 0).toISOString(),
-      to: new Date(today.getFullYear(), today.getMonth(), Math.max(1, today.getDate() - 1), 18, 0).toISOString(),
-      consumption: 4.48,
-      cost: 7.42,
-    },
-    {
-      from: new Date(today.getFullYear(), today.getMonth(), Math.max(1, today.getDate() - 5), 8, 0).toISOString(),
-      to: new Date(today.getFullYear(), today.getMonth(), Math.max(1, today.getDate() - 5), 9, 0).toISOString(),
-      consumption: 4.15,
-      cost: 6.18,
-    },
-  ];
-  const topPeaksAverageKw = Number(
-    (topPeaks.reduce((s, p) => s + p.consumption, 0) / topPeaks.length).toFixed(2),
-  );
 
   const nibe: NibeTelemetry = {
     source: 'demo',
@@ -278,7 +253,6 @@ export function getDemoSnapshot(mainFuseSize: number, peakTargetKw: number): Das
       address: 'Demoläge — lägg in nycklar i .env.local',
       currency: 'SEK',
       mainFuseSize,
-      peakTargetKw,
     },
     status: {
       mode: 'demo',
@@ -286,6 +260,8 @@ export function getDemoSnapshot(mainFuseSize: number, peakTargetKw: number): Das
       tibberGraphqlConnected: false,
       tibberPulseConnected: false,
       tibberPulseEnabled: true,
+      tibberPulseMessages: 0,
+      tibberPulseLastError: null,
       tibberDataApiConfigured: false,
       tibberDataApiConnected: false,
       nibeModbusConfigured: false,
@@ -306,8 +282,7 @@ export function getDemoSnapshot(mainFuseSize: number, peakTargetKw: number): Das
       daily,
       monthTotalKwh: 326.4,
       monthTotalCost: 348.9,
-      topPeaks,
-      topPeaksAverageKw,
+      monthAvgUnitPrice: 1.07,
     },
     live: {
       latest,

@@ -8,8 +8,6 @@ interface SettingsDrawerProps {
   status: IntegrationStatus;
   mainFuseAmps: number;
   onChangeMainFuseAmps: (val: number) => void;
-  peakTargetKw: number;
-  onChangePeakTargetKw: (val: number) => void;
   priceUnit: PriceUnitMode;
   onChangePriceUnit: (val: PriceUnitMode) => void;
   onSwitchMode: (mode: 'live' | 'demo') => void;
@@ -22,8 +20,6 @@ export function SettingsDrawer({
   status,
   mainFuseAmps,
   onChangeMainFuseAmps,
-  peakTargetKw,
-  onChangePeakTargetKw,
   priceUnit,
   onChangePriceUnit,
   onSwitchMode,
@@ -32,11 +28,23 @@ export function SettingsDrawer({
   if (!open) return null;
 
   return (
-    <div className="drawer-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="Inställningar">
+    <div
+      className="drawer-backdrop"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Inställningar"
+    >
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-header">
           <h2>Inställningar & kopplingar</h2>
-          <button id="btn-close-settings" type="button" className="icon-btn" onClick={onClose} aria-label="Stäng">
+          <button
+            id="btn-close-settings"
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            aria-label="Stäng"
+          >
             <X size={16} />
           </button>
         </div>
@@ -75,20 +83,6 @@ export function SettingsDrawer({
               step={1}
               value={mainFuseAmps}
               onChange={(e) => onChangeMainFuseAmps(Math.max(10, Number(e.target.value) || 16))}
-            />
-          </div>
-
-          <div className="field-row">
-            <label htmlFor="input-peak-target">Effekttariff-mål (kW)</label>
-            <input
-              id="input-peak-target"
-              className="field-input"
-              type="number"
-              min={1}
-              max={25}
-              step={0.5}
-              value={peakTargetKw}
-              onChange={(e) => onChangePeakTargetKw(Math.max(1, Number(e.target.value) || 5))}
             />
           </div>
         </div>
@@ -134,8 +128,20 @@ export function SettingsDrawer({
 
           <div className="integration-row">
             <span>Tibber Pulse (live WebSocket)</span>
-            <span className={`tone-tag ${status.tibberPulseConnected ? 'good' : 'neutral'}`}>
-              {status.tibberPulseConnected ? 'Strömmar' : 'Ej aktiv'}
+            <span
+              className={`tone-tag ${
+                status.tibberPulseConnected && status.tibberPulseMessages > 0
+                  ? 'good'
+                  : status.tibberPulseConnected
+                    ? 'warn'
+                    : 'neutral'
+              }`}
+            >
+              {status.tibberPulseConnected && status.tibberPulseMessages > 0
+                ? `Strömmar (${status.tibberPulseMessages})`
+                : status.tibberPulseConnected
+                  ? 'Ansluten (0 värden)'
+                  : 'Ej aktiv'}
             </span>
           </div>
 
@@ -147,7 +153,11 @@ export function SettingsDrawer({
                 Koppla från
               </button>
             ) : status.tibberDataApiConfigured ? (
-              <a href="/api/auth/tibber/login" className="icon-btn is-primary" style={{ textDecoration: 'none' }}>
+              <a
+                href="/api/auth/tibber/login"
+                className="icon-btn is-primary"
+                style={{ textDecoration: 'none' }}
+              >
                 <Link2 size={14} />
                 Logga in
               </a>

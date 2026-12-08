@@ -116,6 +116,14 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
   }
 
   const latestLive = pulseManager.getLatest();
+  const pulseLastError = pulseManager.getLastError();
+  if (gqlConnected && gqlData && !gqlData.realTimeConsumptionEnabled) {
+    warnings.push(
+      'Tibber rapporterar realTimeConsumptionEnabled=false för valt hem. Kontrollera TIBBER_HOME_ID om du har flera hem.',
+    );
+  } else if (pulseLastError) {
+    warnings.push(pulseLastError);
+  }
 
   return {
     generatedAt: new Date().toISOString(),
@@ -125,7 +133,6 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
       address: gqlData?.address ?? '',
       currency: gqlData?.currency ?? 'SEK',
       mainFuseSize: gqlData?.mainFuseSize ?? config.mainFuseAmps,
-      peakTargetKw: config.peakTargetKw,
     },
     status: {
       mode: 'live',
@@ -133,6 +140,8 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
       tibberGraphqlConnected: gqlConnected,
       tibberPulseEnabled: gqlData?.realTimeConsumptionEnabled ?? false,
       tibberPulseConnected: pulseManager.isConnected(),
+      tibberPulseMessages: pulseManager.getMessageCount(),
+      tibberPulseLastError: pulseLastError,
       tibberDataApiConfigured: dataApiClient.isConfigured(),
       tibberDataApiConnected: dataApiConnected,
       nibeModbusConfigured: Boolean(config.nibeModbusHost),
@@ -151,8 +160,7 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
       daily: gqlData?.dailyConsumption ?? [],
       monthTotalKwh: gqlData?.monthTotalKwh ?? 0,
       monthTotalCost: gqlData?.monthTotalCost ?? 0,
-      topPeaks: gqlData?.topPeaks ?? [],
-      topPeaksAverageKw: gqlData?.topPeaksAverageKw ?? 0,
+      monthAvgUnitPrice: gqlData?.monthAvgUnitPrice ?? null,
     },
     live: {
       latest: latestLive,
@@ -173,6 +181,9 @@ app.get('/api/health', (_req, res) => {
     tibberDataApiConfigured: dataApiClient.isConfigured(),
     tibberDataApiAuthenticated: dataApiClient.isAuthenticated(),
     tibberPulseConnected: pulseManager.isConnected(),
+    tibberPulseMessages: pulseManager.getMessageCount(),
+    tibberPulseLastError: pulseManager.getLastError(),
+    latestPowerW: pulseManager.getLatest()?.power ?? null,
     nibeModbusConfigured: Boolean(config.nibeModbusHost),
   });
 });
@@ -183,7 +194,7 @@ app.get('/api/overview', async (req, res) => {
   const useDemo = requestedDemo || demoModeForced;
 
   if (useDemo) {
-    const snap = getDemoSnapshot(config.mainFuseAmps, config.peakTargetKw);
+    const snap = getDemoSnapshot(config.mainFuseAmps);
     snap.status.tibberGraphqlConfigured = Boolean(config.tibberAccessToken);
     snap.status.tibberDataApiConfigured = dataApiClient.isConfigured();
     snap.status.tibberDataApiConnected = dataApiClient.isAuthenticated();
@@ -213,6 +224,28 @@ app.post('/api/mode', (req, res) => {
   res.json({ mode: demoModeForced ? 'demo' : 'live' });
 });
 
+app.get('/api/live/latest', (req, res) => {
+  const useDemo = req.query.demo === '1' || demoModeForced;
+  if (useDemo) {
+    const latest = nextDemoLiveMeasurement();
+    res.json({
+      connected: true,
+      messageCount: 1,
+      lastError: null,
+      latest,
+      history: [],
+    });
+    return;
+  }
+  res.json({
+    connected: pulseManager.isConnected(),
+    messageCount: pulseManager.getMessageCount(),
+    lastError: pulseManager.getLastError(),
+    latest: pulseManager.getLatest(),
+    history: pulseManager.getHistory(),
+  });
+});
+
 // Server-Sent Events stream for real-time Tibber Pulse (or demo stream)
 app.get('/api/live', (req, res) => {
   const useDemo = req.query.demo === '1' || demoModeForced;
@@ -220,6 +253,7 @@ app.get('/api/live', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
   const sendEvent = (event: string, data: unknown) => {

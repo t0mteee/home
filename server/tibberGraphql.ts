@@ -1,7 +1,6 @@
 import type {
   ConsumptionPoint,
   DailyConsumptionPoint,
-  PeakHour,
   PriceLevel,
   PricePoint,
 } from '../shared/types.js';
@@ -25,8 +24,7 @@ export interface TibberGraphqlData {
   dailyConsumption: DailyConsumptionPoint[];
   monthTotalKwh: number;
   monthTotalCost: number;
-  topPeaks: PeakHour[];
-  topPeaksAverageKw: number;
+  monthAvgUnitPrice: number | null;
 }
 
 interface CacheEntry {
@@ -205,6 +203,10 @@ export async function fetchTibberGraphqlOverview(
 
   const home =
     (preferredHomeId ? homes.find((h) => h.id === preferredHomeId) : null) ??
+    homes.find(
+      (h) => h.currentSubscription?.status === 'running' && h.features?.realTimeConsumptionEnabled,
+    ) ??
+    homes.find((h) => h.features?.realTimeConsumptionEnabled) ??
     homes.find((h) => h.currentSubscription?.status === 'running') ??
     homes.find((h) => h.currentSubscription != null) ??
     homes[0];
@@ -252,57 +254,9 @@ export async function fetchTibberGraphqlOverview(
       currency: n.currency ?? detectedCurrency,
     }));
 
-  // Compute current calendar month totals & top 3 hourly peaks (effekttariff)
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth();
-
-  const currentMonthHourly = hourlyConsumption.filter((pt) => {
-    const d = new Date(pt.from);
-    return (
-      d.getFullYear() === currentYear &&
-      d.getMonth() === currentMonth &&
-      pt.consumption != null &&
-      pt.consumption > 0
-    );
-  });
-
-  // Swedish effekttariff typically averages top 3 hours from distinct days (or top 3 distinct hours)
-  // We pick highest peak per day first so one spike day doesn't occupy all 3 slots, with fallback to top 3 hours.
-  const bestPerDay = new Map<string, PeakHour>();
-  for (const pt of currentMonthHourly) {
-    const dayKey = pt.from.slice(0, 10);
-    const val = pt.consumption ?? 0;
-    const existing = bestPerDay.get(dayKey);
-    if (!existing || val > existing.consumption) {
-      bestPerDay.set(dayKey, {
-        from: pt.from,
-        to: pt.to,
-        consumption: val,
-        cost: pt.cost,
-      });
-    }
-  }
-
-  let topPeaks = Array.from(bestPerDay.values())
-    .sort((a, b) => b.consumption - a.consumption)
-    .slice(0, 3);
-
-  if (topPeaks.length < 3) {
-    topPeaks = currentMonthHourly
-      .map((pt) => ({
-        from: pt.from,
-        to: pt.to,
-        consumption: pt.consumption ?? 0,
-        cost: pt.cost,
-      }))
-      .sort((a, b) => b.consumption - a.consumption)
-      .slice(0, 3);
-  }
-
-  const topPeaksAverageKw = topPeaks.length
-    ? topPeaks.reduce((sum, p) => sum + p.consumption, 0) / topPeaks.length
-    : 0;
 
   const monthDaily = dailyConsumption.filter((d) => {
     const dt = new Date(d.from);
@@ -311,6 +265,8 @@ export async function fetchTibberGraphqlOverview(
 
   const monthTotalKwh = monthDaily.reduce((sum, d) => sum + d.consumption, 0);
   const monthTotalCost = monthDaily.reduce((sum, d) => sum + d.cost, 0);
+  const monthAvgUnitPrice =
+    monthTotalKwh > 0 ? Number((monthTotalCost / monthTotalKwh).toFixed(3)) : null;
 
   const addressParts = [home.address?.address1, home.address?.city].filter(Boolean);
 
@@ -331,8 +287,7 @@ export async function fetchTibberGraphqlOverview(
     dailyConsumption,
     monthTotalKwh,
     monthTotalCost,
-    topPeaks,
-    topPeaksAverageKw,
+    monthAvgUnitPrice,
   };
 
   cache = { data: result, fetchedAt: Date.now() };

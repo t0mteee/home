@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DashboardSnapshot, LiveMeasurement, PowerSample } from '../shared/types';
 import { CurrentPriceCard } from './components/CurrentPriceCard';
 import { Header } from './components/Header';
+import { HistorySummaryCard } from './components/HistorySummaryCard';
 import { LivePowerCard } from './components/LivePowerCard';
 import { NibeDevicesCard } from './components/NibeDevicesCard';
-import { PeakPowerCard } from './components/PeakPowerCard';
 import { PriceConsumptionChart } from './components/PriceConsumptionChart';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { TodayPlannerCard } from './components/TodayPlannerCard';
@@ -52,9 +52,6 @@ export default function App() {
   );
   const [fuseOverride, setFuseOverride] = useState<number | null>(() =>
     readStored('he-fuse-override', null),
-  );
-  const [peakTargetOverride, setPeakTargetOverride] = useState<number | null>(() =>
-    readStored('he-peak-override', null),
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -128,21 +125,23 @@ export default function App() {
     }
   }, []);
 
-  // Initial load + periodic refresh every 2 minutes (keeps prices, consumption & NIBE fresh)
+  // Initial load + periodic refresh every 2 minutes
   useEffect(() => {
     fetchOverview(false);
     const id = setInterval(() => fetchOverview(false), 2 * 60 * 1000);
     return () => clearInterval(id);
   }, [fetchOverview]);
 
-  // Subscribe to Server-Sent Events (/api/live) for real-time Tibber Pulse updates
+  // Subscribe to Server-Sent Events (/api/live) with automatic /api/live/latest fallback
   const currentMode = snapshot?.status.mode;
   useEffect(() => {
     if (!currentMode) return;
+    let lastSseAt = 0;
     const es = new EventSource('/api/live');
 
     es.addEventListener('measurement', (evt) => {
       try {
+        lastSseAt = Date.now();
         const m = JSON.parse((evt as MessageEvent).data) as LiveMeasurement;
         setLiveLatest(m);
         setLiveHistory((prev) => {
@@ -154,8 +153,29 @@ export default function App() {
       }
     });
 
+    const fallbackId = setInterval(async () => {
+      if (Date.now() - lastSseAt < 8000) return;
+      try {
+        const res = await fetch('/api/live/latest');
+        if (!res.ok) return;
+        const payload = (await res.json()) as {
+          latest: LiveMeasurement | null;
+          history: PowerSample[];
+        };
+        if (payload.latest) {
+          setLiveLatest(payload.latest);
+        }
+        if (payload.history?.length) {
+          setLiveHistory(payload.history);
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    }, 4000);
+
     return () => {
       es.close();
+      clearInterval(fallbackId);
     };
   }, [currentMode]);
 
@@ -208,7 +228,6 @@ export default function App() {
   }
 
   const effectiveFuse = fuseOverride ?? snapshot.home.mainFuseSize;
-  const effectivePeakTarget = peakTargetOverride ?? snapshot.home.peakTargetKw;
 
   return (
     <main className="app-shell">
@@ -229,11 +248,7 @@ export default function App() {
             {oauthNotice.tone === 'good' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
             <span>{oauthNotice.text}</span>
           </div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setOauthNotice(null)}
-          >
+          <button type="button" className="icon-btn" onClick={() => setOauthNotice(null)}>
             Stäng
           </button>
         </div>
@@ -245,11 +260,7 @@ export default function App() {
             <AlertTriangle size={16} />
             <span>{snapshot.status.warnings[0]}</span>
           </div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setSettingsOpen(true)}
-          >
+          <button type="button" className="icon-btn" onClick={() => setSettingsOpen(true)}>
             Visa status
           </button>
         </div>
@@ -296,7 +307,7 @@ export default function App() {
         onChangeShowTomorrow={setShowTomorrow}
       />
 
-      {/* Row 3: NIBE S735-4 & Devices + Effekttariff Peak Guard */}
+      {/* Row 3: NIBE S735-4 & Devices + 7-Day & Monthly History */}
       <div className="secondary-grid">
         <NibeDevicesCard
           nibe={snapshot.nibe}
@@ -304,13 +315,12 @@ export default function App() {
           status={snapshot.status}
         />
 
-        <PeakPowerCard
-          topPeaks={snapshot.consumption.topPeaks}
-          topPeaksAverageKw={snapshot.consumption.topPeaksAverageKw}
-          peakTargetKw={effectivePeakTarget}
+        <HistorySummaryCard
           daily={snapshot.consumption.daily}
           monthTotalKwh={snapshot.consumption.monthTotalKwh}
           monthTotalCost={snapshot.consumption.monthTotalCost}
+          monthAvgUnitPrice={snapshot.consumption.monthAvgUnitPrice}
+          priceUnit={priceUnit}
         />
       </div>
 
@@ -322,11 +332,6 @@ export default function App() {
         onChangeMainFuseAmps={(val) => {
           setFuseOverride(val);
           localStorage.setItem('he-fuse-override', JSON.stringify(val));
-        }}
-        peakTargetKw={effectivePeakTarget}
-        onChangePeakTargetKw={(val) => {
-          setPeakTargetOverride(val);
-          localStorage.setItem('he-peak-override', JSON.stringify(val));
         }}
         priceUnit={priceUnit}
         onChangePriceUnit={setPriceUnit}
