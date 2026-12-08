@@ -19,7 +19,7 @@ export type WidgetId =
   | 'calendar'
   | 'appliances';
 
-export type WidgetSpan = 4 | 5 | 6 | 7 | 8 | 12;
+export type WidgetSpan = 3 | 4 | 5 | 6 | 7 | 8 | 9 | 12;
 
 export interface WidgetConfig {
   id: WidgetId;
@@ -53,9 +53,11 @@ export const DEFAULT_WIDGET_LAYOUT: WidgetConfig[] = [
 ];
 
 const SIZE_OPTIONS: Array<{ span: WidgetSpan; label: string }> = [
+  { span: 3, label: '1/4' },
   { span: 4, label: '1/3' },
   { span: 6, label: '1/2' },
   { span: 8, label: '2/3' },
+  { span: 9, label: '3/4' },
   { span: 12, label: 'Hel' },
 ];
 

@@ -38,7 +38,7 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
   const todayCount = calendar?.todayCount ?? 0;
 
   const groups: Array<{ key: string; label: string; isToday: boolean; items: CalendarEvent[] }> = [];
-  for (const ev of events.slice(0, 10)) {
+  for (const ev of events.slice(0, 18)) {
     const d = new Date(ev.startIso);
     const key = ev.isToday ? 'today' : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
     let grp = groups.find((g) => g.key === key);

@@ -2018,18 +2018,21 @@ select {
 }
 
 .flow-canvas-compact {
-  height: 204px;
+  height: 238px;
 }
 
 .flow-canvas.has-appliances {
   height: auto;
   display: flex;
   flex-direction: column;
+  flex: 1;
 }
 
 .flow-stage {
   position: relative;
-  height: 196px;
+  height: 232px;
+  flex: 1;
+  min-height: 216px;
   width: 100%;
 }
 

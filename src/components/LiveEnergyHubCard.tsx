@@ -163,30 +163,7 @@ export function LiveEnergyHubCard({
     const f = formatPower(w);
     return `${f.value} ${f.unit}`;
   };
-
-  // Sparkline supporting signed net power (negative = solar export!)
-  const width = 420;
-  const height = 44;
-  const samples = history.length >= 2 ? history : latest ? [{ timestamp: latest.timestamp, power: Math.round(gridImportW - gridExportW) }, { timestamp: latest.timestamp, power: Math.round(gridImportW - gridExportW) }] : [];
-  const powers = samples.map((s) => s.power);
-  const rawMin = powers.length ? Math.min(...powers) : 0;
-  const rawMax = powers.length ? Math.max(...powers) : 1000;
-  const pad = Math.max(120, (rawMax - rawMin) * 0.15);
-  const minVal = rawMin - pad;
-  const maxVal = rawMax + pad;
-  const span = Math.max(1, maxVal - minVal);
-  const zeroY = minVal < 0 && maxVal > 0 ? height - ((0 - minVal) / span) * (height - 8) - 4 : null;
-
-  const coords = samples.map((s, idx) => {
-    const x = samples.length > 1 ? (idx / (samples.length - 1)) * width : width;
-    const y = height - ((s.power - minVal) / span) * (height - 8) - 4;
-    return { x, y };
-  });
-
-  const linePath = coords
-    .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
-    .join(' ');
-  const sparkStroke = isExporting ? 'var(--tone-good)' : 'var(--accent)';
+  void history;
 
   const phases = [
     { label: 'L1', amps: latest?.currentL1 ?? null },
@@ -430,38 +407,6 @@ export function LiveEnergyHubCard({
           </div>
         )}
       </div>
-
-      {/* Compact live net-power sparkline + 3-phase bars */}
-      {coords.length >= 2 && (
-        <div className="sparkline-wrap sparkline-compact" aria-hidden="true">
-          <svg className="sparkline-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
-            {zeroY != null && (
-              <line
-                x1="0"
-                y1={zeroY}
-                x2={width}
-                y2={zeroY}
-                stroke="var(--border-strong)"
-                strokeDasharray="3 3"
-              />
-            )}
-            <path
-              d={linePath}
-              fill="none"
-              stroke={sparkStroke}
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle
-              cx={coords[coords.length - 1].x}
-              cy={coords[coords.length - 1].y}
-              r="3"
-              fill={sparkStroke}
-            />
-          </svg>
-        </div>
-      )}
 
       <div className="phase-grid" aria-label={`Fasbelastning mot ${mainFuseAmps} A huvudsäkring`}>
         {phases.map((p) => {

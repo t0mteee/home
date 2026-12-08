@@ -1,5 +1,5 @@
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConsumptionPoint, PricePoint } from '../../shared/types';
 import {
   aggregatePricesToHourly,
@@ -42,6 +42,23 @@ export function PriceConsumptionChart({
 }: PriceConsumptionChartProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [showConsumption, setShowConsumption] = useState(true);
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const [chartSize, setChartSize] = useState<{ w: number; h: number }>({ w: 960, h: 256 });
+
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (!el) return;
+    const sync = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(300, Math.round(rect.width));
+      const h = Math.max(190, Math.round(rect.height));
+      setChartSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const hasTomorrow = tomorrowPrices.length > 0;
   const effectiveResolution =
@@ -162,13 +179,13 @@ export function PriceConsumptionChart({
     return { startIdx, endIdx };
   }, [cheapestWindow, series]);
 
-  // SVG layout coordinates
-  const vbWidth = 1000;
-  const vbHeight = 250;
-  const padLeft = 48;
-  const padRight = 14;
+  // SVG layout coordinates matched 1:1 to real container pixels (zero text distortion at any width/height)
+  const vbWidth = chartSize.w;
+  const vbHeight = chartSize.h;
+  const padLeft = 44;
+  const padRight = 12;
   const padTop = 18;
-  const padBottom = 30;
+  const padBottom = 26;
   const plotW = vbWidth - padLeft - padRight;
   const plotH = vbHeight - padTop - padBottom;
 
@@ -355,6 +372,7 @@ export function PriceConsumptionChart({
       </div>
 
       <div
+        ref={chartBoxRef}
         className="chart-container"
         onMouseLeave={() => setHoveredIndex(null)}
       >
@@ -400,7 +418,6 @@ export function PriceConsumptionChart({
         <svg
           className="chart-svg"
           viewBox={`0 0 ${vbWidth} ${vbHeight}`}
-          preserveAspectRatio="none"
           role="img"
           aria-label="Stapeldiagram över elpriser"
         >

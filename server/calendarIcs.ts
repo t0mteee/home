@@ -170,7 +170,7 @@ function expandEventInstances(
     baseSunday.setDate(baseSunday.getDate() - baseSunday.getDay());
 
     let seenCount = 0;
-    for (let d = 0; d < 21; d++) {
+    for (let d = 0; d < 28; d++) {
       const cand = new Date(walkStart);
       cand.setDate(walkStart.getDate() + d);
       const candMs = cand.getTime();
@@ -348,7 +348,7 @@ export async function fetchFamilyCalendar(
   const startOfTomorrow = new Date(startOfToday);
   startOfTomorrow.setDate(startOfToday.getDate() + 1);
   const windowEnd = new Date(startOfToday);
-  windowEnd.setDate(startOfToday.getDate() + 14);
+  windowEnd.setDate(startOfToday.getDate() + 21);
 
   const windowStartMs = now.getTime();
   const todayStartMs = startOfToday.getTime();
@@ -422,7 +422,7 @@ export async function fetchFamilyCalendar(
 
   const events = Array.from(dedup.values())
     .sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso))
-    .slice(0, 14);
+    .slice(0, 24);
 
   const result: CalendarOverview = {
     configured: true,

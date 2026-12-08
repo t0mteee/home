@@ -53,7 +53,7 @@ function loadSavedLayout(): WidgetConfig[] {
       seen.add(item.id);
       merged.push({
         id: item.id,
-        span: ([4, 5, 6, 7, 8, 12].includes(item.span) ? item.span : 12) as WidgetSpan,
+        span: ([3, 4, 5, 6, 7, 8, 9, 12].includes(item.span) ? item.span : 12) as WidgetSpan,
         collapsed: Boolean(item.collapsed),
         hidden: Boolean(item.hidden),
       });
@@ -531,7 +531,7 @@ export default function App() {
         <div className="layout-edit-bar" role="region" aria-label="Anpassa layout">
           <div className="layout-edit-info">
             <strong>Anpassa layout:</strong>
-            <span>Dra kort (eller använd pilarna) · välj bredd (1/3, 1/2, 2/3, Hel) · minimera eller dölj.</span>
+            <span>Dra kort (eller använd pilarna) · välj bredd (1/4, 1/3, 1/2, 2/3, 3/4, Hel) · minimera eller dölj.</span>
           </div>
           <div className="layout-edit-actions">
             <button
