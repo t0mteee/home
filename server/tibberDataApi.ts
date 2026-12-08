@@ -204,19 +204,21 @@ export class TibberDataApiClient {
         // For solar inverters, also try fetching today's device history if supported
         let historyTodayKwh: number | null = null;
         const normalized = normalizeDataApiDevice(detailed);
+        const histResolutions: string[] = Array.isArray(detailed?.supportedHistory)
+          ? detailed.supportedHistory
+          : Array.isArray(detailed?.supportedHistory?.resolutions)
+            ? detailed.supportedHistory.resolutions
+            : [];
         if (
           normalized.category === 'inverter' &&
           normalized.energyTodayKwh == null &&
-          Array.isArray(detailed?.supportedHistory) &&
-          detailed.supportedHistory.length > 0 &&
+          histResolutions.length > 0 &&
           item.id
         ) {
           try {
             const startOfDay = new Date();
             startOfDay.setHours(0, 0, 0, 0);
-            const resolution = detailed.supportedHistory.includes('hour')
-              ? 'hour'
-              : detailed.supportedHistory[0];
+            const resolution = histResolutions.includes('hour') ? 'hour' : histResolutions[0];
             const hist = await this.apiGet(
               `/v1/homes/${encodeURIComponent(homeId)}/devices/${encodeURIComponent(
                 item.id,
@@ -224,21 +226,31 @@ export class TibberDataApiClient {
                 startOfDay.toISOString(),
               )}`,
             );
-            const pts: any[] = hist?.data ?? [];
-            let sum = 0;
+            const pts: any[] = hist?.data ?? hist?.history ?? [];
+            let sumWh = 0;
             let found = false;
             for (const pt of pts) {
-              const metrics = pt?.metrics ?? {};
+              const metrics = pt?.metrics ?? pt?.values ?? pt ?? {};
               for (const [k, v] of Object.entries(metrics)) {
-                if (typeof v === 'number' && /prod|energy|yield|solar|gen/i.test(k)) {
-                  sum += v;
+                const num =
+                  typeof v === 'number'
+                    ? v
+                    : typeof v === 'object' && v !== null && typeof (v as any).value === 'number'
+                      ? (v as any).value
+                      : null;
+                if (num != null && /prod|energy|yield|solar|gen/i.test(k)) {
+                  const unit =
+                    typeof v === 'object' && v !== null && typeof (v as any).unit === 'string'
+                      ? String((v as any).unit).toLowerCase()
+                      : '';
+                  sumWh += unit === 'kwh' ? num * 1000 : num;
                   found = true;
                 }
               }
             }
             if (found) {
-              // If values look like Wh (> 100 for a single winter day), convert to kWh
-              historyTodayKwh = Number((sum > 200 ? sum / 1000 : sum).toFixed(2));
+              // Tibber inverter history reports Wh (e.g. energyFlow.hour.solar.produced)
+              historyTodayKwh = Number((sumWh / 1000).toFixed(2));
               normalized.energyTodayKwh = historyTodayKwh;
             }
           } catch {

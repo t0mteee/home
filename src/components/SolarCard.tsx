@@ -30,6 +30,21 @@ export function SolarCard({
     ? (growattLocal.pvPowerW ?? inverter?.powerW ?? null)
     : (inverter?.powerW ?? null);
 
+  const inverterLastSeenMs = inverter?.lastUpdated ? Date.parse(inverter.lastUpdated) : null;
+  const inverterStale =
+    !growattLocal?.connected &&
+    inverter != null &&
+    inverterLastSeenMs != null &&
+    Number.isFinite(inverterLastSeenMs) &&
+    Date.now() - inverterLastSeenMs > 90 * 60_000;
+  const inverterLastSeenHM =
+    inverter?.lastUpdated && inverterStale
+      ? new Date(inverter.lastUpdated).toLocaleTimeString('sv-SE', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : null;
+
   const displayPower = formatPower(inverterPowerW ?? liveExportW);
 
   const todayStr = forecast.hourly[0]?.time.slice(0, 10) ?? '';
@@ -89,6 +104,14 @@ export function SolarCard({
               ShineWiFi lokal
             </span>
           )}
+          {inverterStale && (
+            <span
+              className="tone-tag warn"
+              title="Growatt ShineWiFi har inte skickat data på över 90 min — kontrollera WiFi-dongeln."
+            >
+              Offline {inverterLastSeenHM ? `(sedan ${inverterLastSeenHM})` : ''}
+            </span>
+          )}
           <span className={`tone-tag ${(inverterPowerW ?? liveExportW) > 50 ? 'good' : 'neutral'}`}>
             {forecast.currentCloudCover != null ? (
               <>
@@ -105,11 +128,16 @@ export function SolarCard({
       <div className="nibe-metrics-grid">
         <div className="nibe-metric">
           <span className="nibe-metric-label">
-            {inverterPowerW != null ? 'Sol just nu' : 'Export nät'}
+            {inverterPowerW != null ? 'Sol just nu' : 'Export nät (Pulse)'}
           </span>
           <span className={`nibe-metric-val ${(inverterPowerW ?? liveExportW) > 50 ? 'good' : ''}`}>
             {displayPower.value} {displayPower.unit}
           </span>
+          {inverterPowerW == null && (
+            <span className="nibe-metric-sub">
+              {inverterStale ? 'ShineWiFi offline' : 'Ingen live-W från Growatt'}
+            </span>
+          )}
         </div>
 
         <div className="nibe-metric">
