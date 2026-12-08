@@ -372,6 +372,7 @@ async function buildLiveSnapshot(
   nibe.history = elpatronTracker.getHistory();
   nibe.historyLong = elpatronTracker.getLongHistory();
   nibe.energyBreakdown = elpatronTracker.getEnergyOverview(nibe);
+  nibe.diagnostics = elpatronTracker.getDiagnostics();
 
   // Enrich Growatt inverter device with local ShineWiFi/Grott real-time watts if configured
   const mergedDevices = dataApiDevices.map((d) => {
@@ -858,6 +859,13 @@ app.post('/api/nibe/control', async (req, res) => {
   }
 
   res.status(400).json({ ok: false, error: 'Ogiltigt styrkommando.' });
+});
+
+// Acknowledge one or all persisted NIBE diagnostic alerts
+app.post('/api/nibe/alerts/ack', (req, res) => {
+  const id = typeof req.body?.id === 'string' && req.body.id.trim() ? req.body.id.trim() : undefined;
+  const diagnostics = elpatronTracker.acknowledgeDiagnostics(id);
+  res.json({ ok: true, diagnostics });
 });
 
 // NIBE S735-4 Safe Autopilot routes (D3)

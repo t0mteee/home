@@ -1206,6 +1206,179 @@ select {
   background: var(--tone-alert-soft);
 }
 
+.nibe-diag-header-pill {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  transition: opacity 0.15s ease;
+}
+
+.nibe-diag-header-pill:hover {
+  opacity: 0.85;
+}
+
+.nibe-diag-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+}
+
+.nibe-diag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nibe-diag-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nibe-diag-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nibe-diag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nibe-diag-btn.is-subtle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+}
+
+.nibe-diag-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.nibe-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.nibe-diag-list.is-acked {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.nibe-diag-item {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--border-strong);
+  background: var(--surface);
+  font-size: 0.79rem;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+}
+
+.nibe-diag-item.warn {
+  background: var(--tone-warn-soft);
+  border-left-color: var(--tone-warn);
+}
+
+.nibe-diag-item.alert {
+  background: var(--tone-alert-soft);
+  border-left-color: var(--tone-alert);
+}
+
+.nibe-diag-item.acked {
+  opacity: 0.72;
+  background: var(--surface);
+  border-left-color: var(--border-strong);
+}
+
+.nibe-diag-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nibe-diag-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nibe-diag-top strong {
+  color: var(--ink);
+  font-size: 0.81rem;
+}
+
+.nibe-diag-body p {
+  margin: 0;
+}
+
+.nibe-diag-peak {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(20, 24, 29, 0.08);
+  color: var(--ink);
+}
+
+.nibe-diag-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.nibe-diag-meta {
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
+.nibe-diag-ack-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nibe-diag-ack-btn:hover {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+
 .subtle-hint {
   display: flex;
   align-items: center;

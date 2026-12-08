@@ -2,7 +2,12 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BellRing,
   Bot,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Droplets,
   Flame,
   Lightbulb,
@@ -20,6 +25,7 @@ import type {
   IntegrationStatus,
   NibeAutopilotConfig,
   NibeAutopilotStatus,
+  NibeDiagnosticAlert,
   NibeTelemetry,
   NibeTip,
   PricePoint,
@@ -44,6 +50,18 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
   const tips: NibeTip[] = [];
   if (!nibe.connected) return tips;
 
+  const modeStr = `${nibe.operatingMode ?? ''} ${nibe.compressorStatus ?? ''}`;
+  const isDefrost =
+    nibe.defrostState === 'active' ||
+    nibe.defrostState === 'passive' ||
+    /avfrost|defrost/i.test(modeStr);
+  const isHotWater = /varmvatten|hot\s*water/i.test(modeStr);
+  const isSteadyHeating =
+    !isHotWater &&
+    !isDefrost &&
+    /uppvärmning|värme|heating/i.test(modeStr) &&
+    (nibe.compressorHz ?? 0) >= 30;
+
   if (nibe.electricalAdditionKw != null && nibe.electricalAdditionKw > 0.05) {
     tips.push({
       tone: 'alert',
@@ -64,7 +82,8 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
     });
   }
 
-  if (nibe.deltaT != null) {
+  // Only evaluate Delta-T during steady space heating — during Varmvatten (10–16 °C) or right after defrost, high ΔT is normal!
+  if (nibe.deltaT != null && isSteadyHeating) {
     if (nibe.deltaT >= 4 && nibe.deltaT <= 7.5) {
       tips.push({
         tone: 'good',
@@ -72,14 +91,32 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
         detail:
           'Skillnaden mellan framledning och retur ligger i ett effektivt intervall för god verkningsgrad.',
       });
-    } else if (nibe.deltaT > 9) {
+    } else if (nibe.deltaT > 9.5) {
+      const pumpNote =
+        nibe.pumpSpeedPct != null
+          ? ` Cirkulationspump GP1 ligger på ${Math.round(nibe.pumpSpeedPct)} %.`
+          : '';
       tips.push({
         tone: 'warn',
         title: `Hög Delta-T (${nibe.deltaT.toFixed(1).replace('.', ',')} °C)`,
-        detail:
-          'Kontrollera att radiator-/golvvärmetermostater inte stryper flödet — högre flöde ger lägre framledning.',
+        detail: `Om värdet håller i sig >10 min efter varmvattenladdning och termostaterna redan är fullt öppna — kontrollera GP1-pumphastighet, smutsfilter på värmebärarsidan samt luft i radiatorer/golvvärme.${pumpNote}`,
       });
     }
+  }
+
+  if (
+    !isDefrost &&
+    nibe.airflowM3h != null &&
+    nibe.airflowRefM3h != null &&
+    nibe.airflowRefM3h > 50 &&
+    nibe.airflowM3h < nibe.airflowRefM3h * 0.85
+  ) {
+    tips.push({
+      tone: 'warn',
+      title: `Lågt frånluftsflöde (${Math.round(nibe.airflowM3h)} / ${Math.round(nibe.airflowRefM3h)} m³/h)`,
+      detail:
+        'Luftflödet (BP16) ligger under 85 % av referens — kolla och rengör gärna frånluftsfiltret i NIBE S735.',
+    });
   }
 
   if (
@@ -101,8 +138,21 @@ function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): Ni
 
 function formatEventTime(iso: string): string {
   const d = new Date(iso);
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const prefix = iso.startsWith(todayStr) ? 'Idag' : d.toLocaleDateString('sv-SE', { weekday: 'short' });
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const isYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate();
+  const prefix = sameDay
+    ? 'Idag'
+    : isYesterday
+      ? 'Igår'
+      : d.toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' });
   return `${prefix} ${formatTimeHM(iso)}`;
 }
 
@@ -118,11 +168,53 @@ export function NibeCard({
   const [activeTab, setActiveTab] = useState<NibeTab>('overview');
   const [busyCmd, setBusyCmd] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'good' | 'warn'; text: string } | null>(null);
+  const [ackedIds, setAckedIds] = useState<Set<string>>(() => new Set());
+  const [ackBusy, setAckBusy] = useState<string | null>(null);
+  const [showAckedHistory, setShowAckedHistory] = useState(false);
 
   const elpatronActive = nibe.electricalAdditionKw != null && nibe.electricalAdditionKw > 0.05;
   const hotWaterBoostOn = (nibe.moreHotWaterHours ?? 0) > 0;
   const hwDemand = nibe.settings?.hotWaterDemand ?? null;
   const tips = useMemo(() => buildNibeTips(nibe, currentPrice), [nibe, currentPrice]);
+
+  const { unreadDiagnostics, ackedDiagnostics } = useMemo(() => {
+    const all: NibeDiagnosticAlert[] = nibe.diagnostics ?? [];
+    const unread: NibeDiagnosticAlert[] = [];
+    const acked: NibeDiagnosticAlert[] = [];
+    for (const a of all) {
+      if (a.acknowledged || ackedIds.has(a.id)) {
+        acked.push(a);
+      } else {
+        unread.push(a);
+      }
+    }
+    return { unreadDiagnostics: unread, ackedDiagnostics: acked };
+  }, [nibe.diagnostics, ackedIds]);
+
+  const acknowledgeAlert = async (id?: string) => {
+    setAckBusy(id ?? 'all');
+    try {
+      await fetch('/api/nibe/alerts/ack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(id ? { id } : {}),
+      });
+      setAckedIds((prev) => {
+        const next = new Set(prev);
+        if (id) {
+          next.add(id);
+        } else {
+          for (const a of unreadDiagnostics) next.add(a.id);
+        }
+        return next;
+      });
+      onRefresh();
+    } catch {
+      // keep silent; user can retry
+    } finally {
+      setAckBusy(null);
+    }
+  };
 
   // Identify dedicated wireless sensor (e.g. "Trådlös": 20.1°C + 40% RF) vs main indoor sensor (e.g. "Entré": 21.5°C)
   const wirelessSensor = useMemo(() => {
@@ -219,6 +311,21 @@ export function NibeCard({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {unreadDiagnostics.length > 0 && (
+            <button
+              type="button"
+              className={`tone-tag nibe-diag-header-pill ${
+                unreadDiagnostics.some((d) => d.tone === 'alert') ? 'alert' : 'warn'
+              }`}
+              onClick={() => setActiveTab('overview')}
+              title="Visa olästa NIBE-påminnelser"
+            >
+              <BellRing size={13} />
+              {unreadDiagnostics.length === 1
+                ? '1 påminnelse'
+                : `${unreadDiagnostics.length} påminnelser`}
+            </button>
+          )}
           {autopilot.config.enabled && (
             <span className="tone-tag good" title={autopilot.lastDecisionReason}>
               <Bot size={13} />
@@ -688,6 +795,103 @@ export function NibeCard({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {(unreadDiagnostics.length > 0 || ackedDiagnostics.length > 0) && (
+            <div className="nibe-diag-box" aria-label="Sparade NIBE-påminnelser och diagnostik">
+              <div className="nibe-diag-header">
+                <div className="nibe-diag-heading">
+                  <BellRing size={14} />
+                  <span>
+                    {unreadDiagnostics.length > 0
+                      ? `Sparade påminnelser (${unreadDiagnostics.length})`
+                      : 'NIBE-diagnostiklogg · Allt kvitterat'}
+                  </span>
+                </div>
+                <div className="nibe-diag-actions">
+                  {unreadDiagnostics.length > 1 && (
+                    <button
+                      type="button"
+                      className="nibe-diag-btn"
+                      disabled={ackBusy !== null}
+                      onClick={() => acknowledgeAlert()}
+                    >
+                      <CheckCheck size={12} />
+                      Kvittera alla
+                    </button>
+                  )}
+                  {ackedDiagnostics.length > 0 && (
+                    <button
+                      type="button"
+                      className="nibe-diag-btn is-subtle"
+                      onClick={() => setShowAckedHistory((v) => !v)}
+                    >
+                      {showAckedHistory ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      {showAckedHistory
+                        ? 'Dölj kvitterade'
+                        : `Tidigare (${Math.min(5, ackedDiagnostics.length)})`}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {unreadDiagnostics.length > 0 && (
+                <div className="nibe-diag-list">
+                  {unreadDiagnostics.map((alert) => {
+                    const spanMins = Math.round(
+                      (Date.parse(alert.lastSeenAt) - Date.parse(alert.firstSeenAt)) / 60_000,
+                    );
+                    const timeLabel =
+                      spanMins >= 5
+                        ? `${formatEventTime(alert.firstSeenAt)} – ${formatTimeHM(alert.lastSeenAt)}`
+                        : formatEventTime(alert.firstSeenAt);
+                    return (
+                      <div className={`nibe-diag-item ${alert.tone}`} key={alert.id}>
+                        <div className="nibe-diag-body">
+                          <div className="nibe-diag-top">
+                            <strong>{alert.title}</strong>
+                            {alert.peakValue && (
+                              <span className="nibe-diag-peak mono">{alert.peakValue}</span>
+                            )}
+                          </div>
+                          <p>{alert.detail}</p>
+                          <div className="nibe-diag-footer">
+                            <span className="nibe-diag-meta mono">{timeLabel}</span>
+                            <button
+                              type="button"
+                              className="nibe-diag-ack-btn"
+                              disabled={ackBusy !== null}
+                              onClick={() => acknowledgeAlert(alert.id)}
+                            >
+                              <Check size={12} />
+                              Kvittera
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {showAckedHistory && ackedDiagnostics.length > 0 && (
+                <div className="nibe-diag-list is-acked">
+                  {ackedDiagnostics.slice(0, 5).map((alert) => (
+                    <div className="nibe-diag-item acked" key={alert.id}>
+                      <div className="nibe-diag-body">
+                        <div className="nibe-diag-top">
+                          <strong>{alert.title}</strong>
+                          <span className="nibe-diag-meta mono">
+                            {formatEventTime(alert.firstSeenAt)}
+                          </span>
+                        </div>
+                        <p>{alert.detail}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

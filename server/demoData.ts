@@ -379,6 +379,32 @@ export function getDemoSnapshot(
         trackingSince: days[0].date,
       };
     })(),
+    diagnostics: [
+      {
+        id: 'demo-elpatron-1',
+        kind: 'elpatron',
+        tone: 'alert',
+        title: 'Elpatron körde (2,0 kW)',
+        detail:
+          'Tillskottsvärme aktiverades i läge Uppvärmning vid 1,38 kr/kWh (-695 GM). Direktel kostar 3–4× mer per kWh än kompressorn.',
+        firstSeenAt: new Date(now.getTime() - 3.5 * 3600_000).toISOString(),
+        lastSeenAt: new Date(now.getTime() - 3.2 * 3600_000).toISOString(),
+        peakValue: '2,0 kW',
+        acknowledged: false,
+      },
+      {
+        id: 'demo-delta-t-1',
+        kind: 'high_delta_t',
+        tone: 'warn',
+        title: 'Hög Delta-T (10,4 °C) under uppvärmning',
+        detail:
+          'Framledning 38,2 °C / Retur 27,8 °C · GP1-pump 32 % i >10 min utan varmvattenladdning. Kontrollera GP1-pump %, smutsfilter på värmebärarsidan samt termostater/luft i radiatorer.',
+        firstSeenAt: new Date(now.getTime() - 26 * 3600_000).toISOString(),
+        lastSeenAt: new Date(now.getTime() - 25.6 * 3600_000).toISOString(),
+        peakValue: 'ΔT 10,4 °C',
+        acknowledged: true,
+      },
+    ],
   };
 
   const devices: ConnectedDevice[] = [

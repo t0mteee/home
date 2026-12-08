@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   NibeDailyEnergy,
+  NibeDiagnosticAlert,
   NibeElpatronEvent,
   NibeEnergyOverview,
   NibeHistorySample,
@@ -22,12 +23,14 @@ interface PersistedHistory {
   dailyEnergy: Record<string, NibeDailyEnergy>; // Up to 90 days of heating/hot-water/standby kWh & SEK
   lastEnergySampleAt: number | null;
   trackingSince: string | null;
+  diagnostics: NibeDiagnosticAlert[];
 }
 
 const MAX_EVENTS = 40;
 const MAX_SAMPLES = 720; // ~48h at 4 min or 24h at 2 min
 const MAX_HOURLY_SAMPLES = 720; // 30 days * 24h
 const MAX_DAILY_ENERGY_DAYS = 90;
+const MAX_DIAGNOSTICS = 20;
 const MIN_SAMPLE_GAP_MS = 2 * 60_000;
 
 function localDateKey(ms: number): string {
@@ -108,7 +111,14 @@ export class NibeElpatronTracker {
     dailyEnergy: {},
     lastEnergySampleAt: null,
     trackingSince: null,
+    diagnostics: [],
   };
+  // In-memory timers to avoid false alarms from transient hot-water/defrost transitions
+  private lastHotWaterOrDefrostAt = 0;
+  private highDeltaTSince: number | null = null;
+  private lowDeltaTSince: number | null = null;
+  private lowAirflowSince: number | null = null;
+  private highSupplySince: number | null = null;
 
   constructor(dataDir: string) {
     this.filePath = path.join(dataDir, 'nibe-history.json');
@@ -133,6 +143,9 @@ export class NibeElpatronTracker {
           lastEnergySampleAt:
             typeof parsed?.lastEnergySampleAt === 'number' ? parsed.lastEnergySampleAt : null,
           trackingSince: typeof parsed?.trackingSince === 'string' ? parsed.trackingSince : null,
+          diagnostics: Array.isArray(parsed?.diagnostics)
+            ? parsed.diagnostics.slice(0, MAX_DIAGNOSTICS)
+            : [],
         };
 
         // One-time smart backfill from existing hourlySamples if dailyEnergy is empty
@@ -152,6 +165,7 @@ export class NibeElpatronTracker {
         dailyEnergy: {},
         lastEnergySampleAt: null,
         trackingSince: null,
+        diagnostics: [],
       };
     }
   }
@@ -364,6 +378,7 @@ export class NibeElpatronTracker {
     }
 
     // 3. Track elpatron activation start/stop events
+    let elpatronStartedNow = false;
     if (nibe.electricalAdditionKw != null) {
       const kw = nibe.electricalAdditionKw;
       const isActive = kw > 0.05;
@@ -378,6 +393,7 @@ export class NibeElpatronTracker {
             estimatedKwh: 0,
             mode: modeLabel,
           };
+          elpatronStartedNow = true;
           dirty = true;
         } else {
           const lastMs = Date.parse(this.state.activeEvent.lastSeenAt);
@@ -414,7 +430,280 @@ export class NibeElpatronTracker {
       }
     }
 
+    // 4. Evaluate sustained diagnostics (saved until user acknowledges)
+    if (this.evaluateDiagnostics(nibe, mode, currentPriceSek, elpatronStartedNow, now, nowIso)) {
+      dirty = true;
+    }
+
     if (dirty) this.save();
+  }
+
+  private upsertDiagnostic(
+    kind: NibeDiagnosticAlert['kind'],
+    tone: NibeDiagnosticAlert['tone'],
+    title: string,
+    detail: string,
+    now: number,
+    nowIso: string,
+    peakValue?: string,
+    numericValue?: number,
+  ): boolean {
+    const COOLDOWN_MS = 6 * 3600_000;
+    const existing = this.state.diagnostics.find(
+      (a) => a.kind === kind && now - Date.parse(a.lastSeenAt) < COOLDOWN_MS,
+    );
+
+    if (existing) {
+      // If user already acknowledged within the 6h window, don't immediately re-popup
+      if (existing.acknowledged) return false;
+      existing.lastSeenAt = nowIso;
+      existing.tone = tone;
+      const existingNum = existing.peakValue
+        ? Number.parseFloat(existing.peakValue.replace(',', '.').replace(/[^0-9.-]/g, ''))
+        : Number.NaN;
+      const shouldUpdatePeak =
+        peakValue != null &&
+        (numericValue == null ||
+          !Number.isFinite(existingNum) ||
+          (kind === 'low_delta_t' || kind === 'filter_airflow'
+            ? numericValue <= existingNum
+            : numericValue >= existingNum));
+      if (shouldUpdatePeak) {
+        existing.peakValue = peakValue;
+        existing.title = title;
+        existing.detail = detail;
+      }
+      return true;
+    }
+
+    const alert: NibeDiagnosticAlert = {
+      id: `${kind}-${now}`,
+      kind,
+      tone,
+      title,
+      detail,
+      firstSeenAt: nowIso,
+      lastSeenAt: nowIso,
+      peakValue,
+      acknowledged: false,
+    };
+    this.state.diagnostics = [alert, ...this.state.diagnostics].slice(0, MAX_DIAGNOSTICS);
+    return true;
+  }
+
+  private evaluateDiagnostics(
+    nibe: NibeTelemetry,
+    mode: 'heating' | 'hot_water' | 'standby',
+    currentPriceSek: number | null,
+    elpatronStartedNow: boolean,
+    now: number,
+    nowIso: string,
+  ): boolean {
+    let changed = false;
+
+    const modeStr = `${nibe.operatingMode ?? ''} ${nibe.compressorStatus ?? ''}`;
+    const isDefrost =
+      nibe.defrostState === 'active' ||
+      nibe.defrostState === 'passive' ||
+      /avfrost|defrost/i.test(modeStr);
+
+    if (mode === 'hot_water' || isDefrost) {
+      this.lastHotWaterOrDefrostAt = now;
+    }
+
+    const steadyHeating =
+      mode === 'heating' &&
+      !isDefrost &&
+      now - this.lastHotWaterOrDefrostAt >= 10 * 60_000;
+
+    const fmt1 = (v: number) => v.toFixed(1).replace('.', ',');
+
+    // A) Sustained High Delta-T (> 9.5 °C for >= 10 min during steady heating, NOT hot water/defrost)
+    if (
+      steadyHeating &&
+      (nibe.compressorHz ?? 0) >= 35 &&
+      nibe.deltaT != null &&
+      nibe.deltaT > 9.5
+    ) {
+      if (this.highDeltaTSince == null) this.highDeltaTSince = now;
+      if (now - this.highDeltaTSince >= 10 * 60_000) {
+        const dtStr = fmt1(nibe.deltaT);
+        const supStr = nibe.supplyTemp != null ? `${fmt1(nibe.supplyTemp)} °C` : '—';
+        const retStr = nibe.returnTemp != null ? `${fmt1(nibe.returnTemp)} °C` : '—';
+        const pumpPart =
+          nibe.pumpSpeedPct != null ? ` · GP1-pump ${Math.round(nibe.pumpSpeedPct)} %` : '';
+        if (
+          this.upsertDiagnostic(
+            'high_delta_t',
+            'warn',
+            `Hög Delta-T (${dtStr} °C) under uppvärmning`,
+            `Framledning ${supStr} / Retur ${retStr}${pumpPart} i >10 min utan varmvattenladdning. Om termostaterna redan är fullt öppna — kontrollera: 1) Cirkulationspump GP1 %, 2) smutsfilter på värmebärarsidan, 3) luft i radiatorer uppe eller strypt golvvärmefördelare.`,
+            now,
+            nowIso,
+            `ΔT ${dtStr} °C`,
+            nibe.deltaT,
+          )
+        ) {
+          changed = true;
+        }
+      }
+    } else {
+      this.highDeltaTSince = null;
+    }
+
+    // B) Sustained Low Delta-T (< 2.5 °C at high compressor output >= 50 Hz for >= 15 min)
+    if (
+      steadyHeating &&
+      (nibe.compressorHz ?? 0) >= 50 &&
+      nibe.deltaT != null &&
+      nibe.deltaT < 2.5
+    ) {
+      if (this.lowDeltaTSince == null) this.lowDeltaTSince = now;
+      if (now - this.lowDeltaTSince >= 15 * 60_000) {
+        const dtStr = fmt1(nibe.deltaT);
+        const supStr = nibe.supplyTemp != null ? `${fmt1(nibe.supplyTemp)} °C` : '—';
+        const retStr = nibe.returnTemp != null ? `${fmt1(nibe.returnTemp)} °C` : '—';
+        const pumpPart =
+          nibe.pumpSpeedPct != null ? ` (GP1-pump ${Math.round(nibe.pumpSpeedPct)} %)` : '';
+        if (
+          this.upsertDiagnostic(
+            'low_delta_t',
+            'warn',
+            `Låg Delta-T (${dtStr} °C) vid hög effekt`,
+            `Framledning ${supStr} / Retur ${retStr} vid ${Math.round(nibe.compressorHz ?? 0)} Hz${pumpPart}. Kan tyda på onödigt hög pumphastighet eller kortslutning via bypassventil.`,
+            now,
+            nowIso,
+            `ΔT ${dtStr} °C`,
+            nibe.deltaT,
+          )
+        ) {
+          changed = true;
+        }
+      }
+    } else {
+      this.lowDeltaTSince = null;
+    }
+
+    // C) Sustained Low Exhaust Airflow (< 85% of reference for >= 20 min) -> Exhaust filter reminder
+    if (
+      !isDefrost &&
+      nibe.airflowM3h != null &&
+      nibe.airflowRefM3h != null &&
+      nibe.airflowRefM3h > 50 &&
+      nibe.airflowM3h < nibe.airflowRefM3h * 0.85
+    ) {
+      if (this.lowAirflowSince == null) this.lowAirflowSince = now;
+      if (now - this.lowAirflowSince >= 20 * 60_000) {
+        const flow = Math.round(nibe.airflowM3h);
+        const ref = Math.round(nibe.airflowRefM3h);
+        const pct = Math.round((flow / ref) * 100);
+        if (
+          this.upsertDiagnostic(
+            'filter_airflow',
+            'warn',
+            `Lågt frånluftsflöde (${pct} % av ref) — kolla filter`,
+            `Luftflödet (BP16) låg på ${flow} m³/h mot referens ${ref} m³/h i >20 min. Rengör eller byt frånluftsfiltret i NIBE S735 så kompressorn får full luftmängd.`,
+            now,
+            nowIso,
+            `${flow} / ${ref} m³/h`,
+            flow,
+          )
+        ) {
+          changed = true;
+        }
+      }
+    } else {
+      this.lowAirflowSince = null;
+    }
+
+    // D) Sustained High Supply Temperature (>= 48 °C during steady heating for >= 15 min)
+    if (steadyHeating && nibe.supplyTemp != null && nibe.supplyTemp >= 48) {
+      if (this.highSupplySince == null) this.highSupplySince = now;
+      if (now - this.highSupplySince >= 15 * 60_000) {
+        const supStr = fmt1(nibe.supplyTemp);
+        const outPart =
+          nibe.outdoorTemp != null ? ` vid ${fmt1(nibe.outdoorTemp)} °C ute` : '';
+        if (
+          this.upsertDiagnostic(
+            'high_supply',
+            'warn',
+            `Hög framledning (${supStr} °C)`,
+            `Framledningen låg på ${supStr} °C${outPart} under jämn uppvärmning. Hög framledning sänker värmepumpens COP — kontrollera värmekurvan (${nibe.heatingCurve ?? '—'}) och flödet.`,
+            now,
+            nowIso,
+            `${supStr} °C`,
+            nibe.supplyTemp,
+          )
+        ) {
+          changed = true;
+        }
+      }
+    } else {
+      this.highSupplySince = null;
+    }
+
+    // E) Active NIBE Alarm (immediate)
+    if (nibe.alarmActive) {
+      const codeStr = nibe.alarmCode != null ? `Kod ${nibe.alarmCode}` : 'Aktivt larm';
+      if (
+        this.upsertDiagnostic(
+          'alarm',
+          'alert',
+          `NIBE-larm aktivt${nibe.alarmCode != null ? ` (kod ${nibe.alarmCode})` : ''}`,
+          'Värmepumpen rapporterade ett aktivt larm. Kontrollera NIBE-displayen eller myUplink för detaljer och återställning.',
+          now,
+          nowIso,
+          codeStr,
+        )
+      ) {
+        changed = true;
+      }
+    }
+
+    // F) Elpatron activation (immediate on start, updates peak kW while active)
+    if (
+      (elpatronStartedNow || (nibe.electricalAdditionKw != null && nibe.electricalAdditionKw > 0.05)) &&
+      nibe.electricalAdditionKw != null &&
+      nibe.electricalAdditionKw > 0.05
+    ) {
+      const kwStr = fmt1(nibe.electricalAdditionKw);
+      const pricePart =
+        currentPriceSek != null ? ` vid ${currentPriceSek.toFixed(2).replace('.', ',')} kr/kWh` : '';
+      const dmPart =
+        nibe.degreeMinutes != null ? ` (${Math.round(nibe.degreeMinutes)} GM)` : '';
+      if (
+        this.upsertDiagnostic(
+          'elpatron',
+          'alert',
+          `Elpatron körde (${kwStr} kW)`,
+          `Tillskottsvärme aktiverades i läge ${nibe.operatingMode || 'Uppvärmning'}${pricePart}${dmPart}. Direktel kostar 3–4× mer per kWh än kompressorn.`,
+          now,
+          nowIso,
+          `${kwStr} kW`,
+          nibe.electricalAdditionKw,
+        )
+      ) {
+        changed = true;
+      }
+    }
+
+    return changed;
+  }
+
+  getDiagnostics(): NibeDiagnosticAlert[] {
+    return this.state.diagnostics.map((a) => ({ ...a }));
+  }
+
+  acknowledgeDiagnostics(id?: string): NibeDiagnosticAlert[] {
+    let changed = false;
+    for (const alert of this.state.diagnostics) {
+      if (!alert.acknowledged && (!id || alert.id === id)) {
+        alert.acknowledged = true;
+        changed = true;
+      }
+    }
+    if (changed) this.save();
+    return this.getDiagnostics();
   }
 
   getHistory(): NibeHistorySample[] {

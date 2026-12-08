@@ -186,6 +186,18 @@ export interface NibeEnergyOverview {
   trackingSince: string | null;
 }
 
+export interface NibeDiagnosticAlert {
+  id: string;
+  kind: 'high_delta_t' | 'low_delta_t' | 'filter_airflow' | 'elpatron' | 'alarm' | 'high_supply';
+  tone: 'warn' | 'alert';
+  title: string;
+  detail: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  peakValue?: string;
+  acknowledged: boolean;
+}
+
 export interface NibeRoomSensor {
   name: string;
   tempC: number | null;
@@ -234,6 +246,7 @@ export interface NibeTelemetry {
   history?: NibeHistorySample[];
   historyLong?: NibeHistorySample[]; // Hourly averages up to 30 days
   energyBreakdown?: NibeEnergyOverview;
+  diagnostics?: NibeDiagnosticAlert[];
   lastUpdated: string | null;
   error?: string;
 }
