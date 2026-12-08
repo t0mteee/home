@@ -7,6 +7,7 @@ import type {
   NibeSettingsOverview,
   NibeTelemetry,
 } from '../shared/types.js';
+import { clearCalendarCache, fetchFamilyCalendar } from './calendarIcs.js';
 import { getSanitizedConfigForUi, loadConfig, saveConfigOverrides } from './config.js';
 import { getDemoSnapshot, nextDemoLiveMeasurement } from './demoData.js';
 import { fetchGrowattLocal, getGrowattDebug, ingestGrottPush } from './growattLocal.js';
@@ -122,7 +123,7 @@ async function buildLiveSnapshot(
   }
 
   const modbusCfg = getModbusConfig();
-  const [modbusNibe, myUplinkData, rawSolarForecast, gridRewards, growattLocal, homeConnect] =
+  const [modbusNibe, myUplinkData, rawSolarForecast, gridRewards, growattLocal, homeConnect, calendar] =
     await Promise.all([
       modbusCfg ? readNibeModbus(modbusCfg, forceRefresh) : Promise.resolve(null),
       myUplinkClient.isAuthenticated()
@@ -147,6 +148,7 @@ async function buildLiveSnapshot(
       gridRewardsClient.refresh(forceRefresh),
       fetchGrowattLocal(config.growattGrottUrl, config.dataDir, forceRefresh),
       homeConnectClient.getOverview(gqlData?.currentPrice?.total ?? null, forceRefresh),
+      fetchFamilyCalendar(config.calendarIcsUrl, forceRefresh),
     ]);
 
   const actualSolarTodayKwh =
@@ -531,6 +533,8 @@ async function buildLiveSnapshot(
       growattLocalConnected: growattLocal.connected,
       homeConnectConfigured: homeConnectClient.isConfigured(),
       homeConnectConnected: homeConnectClient.isAuthenticated() && homeConnect.connected,
+      calendarConfigured: calendar.configured,
+      calendarConnected: calendar.connected,
       warnings,
     },
     prices: {
@@ -563,6 +567,7 @@ async function buildLiveSnapshot(
     ),
     growattLocal,
     homeConnect,
+    calendar,
     devices: mergedDevices,
   };
 }
@@ -588,6 +593,7 @@ app.get('/api/health', (_req, res) => {
     growattLocalConfigured: Boolean(config.growattGrottUrl),
     homeConnectConfigured: homeConnectClient.isConfigured(),
     homeConnectAuthenticated: homeConnectClient.isAuthenticated(),
+    calendarConfigured: Boolean(config.calendarIcsUrl),
     autopilotEnabled: autopilotManager.getStatus().config.enabled,
   });
 });
@@ -607,6 +613,7 @@ app.post('/api/settings', async (req, res) => {
     // Mutate shared config reference in place so all clients see changes immediately
     Object.assign(config, reloaded);
     clearTibberGraphqlCache();
+    clearCalendarCache();
 
     // If user just added a Tibber token while in demo mode, auto-switch to live mode
     if (!prevToken && config.tibberAccessToken) {
@@ -780,6 +787,8 @@ app.get('/api/overview', async (req, res) => {
     snap.status.growattLocalConfigured = Boolean(config.growattGrottUrl);
     snap.status.homeConnectConfigured = homeConnectClient.isConfigured();
     snap.status.homeConnectConnected = homeConnectClient.isAuthenticated();
+    snap.status.calendarConfigured = Boolean(config.calendarIcsUrl);
+    snap.status.calendarConnected = Boolean(config.calendarIcsUrl);
     res.json(snap);
     return;
   }

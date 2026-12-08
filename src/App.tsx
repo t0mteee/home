@@ -8,6 +8,7 @@ import type {
   PowerSample,
 } from '../shared/types';
 import { AppliancesCard } from './components/AppliancesCard';
+import { CalendarCard } from './components/CalendarCard';
 import { EnergyStrategyCard } from './components/EnergyStrategyCard';
 import { EvChargingCard } from './components/EvChargingCard';
 import { Header } from './components/Header';
@@ -457,7 +458,13 @@ export default function App() {
         />
       </div>
 
-      {/* Row 6: Siemens Home Connect Smart Appliances */}
+      {/* Row 6: Family Calendar (Google iCal) & Siemens Home Connect Smart Appliances */}
+      <CalendarCard
+        calendar={snapshot.calendar}
+        status={snapshot.status}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
       <AppliancesCard
         homeConnect={snapshot.homeConnect}
         status={snapshot.status}

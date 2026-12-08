@@ -2677,6 +2677,107 @@ select {
   color: var(--ink);
 }
 
+/* Family Calendar Agenda Panel */
+.calendar-agenda-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.calendar-day-col {
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.calendar-day-col.is-today {
+  border-color: var(--accent);
+}
+
+.calendar-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.calendar-day-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  text-transform: capitalize;
+}
+
+.calendar-day-badge.is-today {
+  color: var(--accent);
+}
+
+.calendar-day-count {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+}
+
+.calendar-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.calendar-event-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.calendar-event-item:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.calendar-event-item.is-ongoing {
+  padding-left: 8px;
+  border-left: 2px solid var(--tone-good);
+}
+
+.calendar-event-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.calendar-live-dot {
+  font-style: normal;
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--tone-good-soft);
+  color: var(--tone-good);
+}
+
+.calendar-event-title {
+  font-size: 0.82rem;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.calendar-event-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid {

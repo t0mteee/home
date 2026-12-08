@@ -30,6 +30,7 @@ export interface AppConfig {
   homeConnectClientId: string;
   homeConnectClientSecret: string;
   homeConnectRedirectUri: string;
+  calendarIcsUrl: string;
   growattGrottUrl: string;
   solarLat: number;
   solarLon: number;
@@ -163,6 +164,10 @@ export function loadConfig(): AppConfig {
         'http://192-168-1-100.nip.io:3050/api/auth/homeconnect/callback'
       ).trim(),
     ),
+    calendarIcsUrl: pickStr(
+      saved.calendarIcsUrl,
+      cleanSecretInput(process.env.CALENDAR_ICS_URL ?? ''),
+    ),
     growattGrottUrl: pickStr(
       saved.growattGrottUrl,
       (process.env.GROTT_URL ?? '').trim(),
@@ -191,6 +196,7 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
     'tibberAppPassword',
     'myUplinkClientSecret',
     'homeConnectClientSecret',
+    'calendarIcsUrl',
   ] as const;
 
   for (const key of secretKeys) {
@@ -302,6 +308,11 @@ export function getSanitizedConfigForUi(config: AppConfig): UiSettingsPayload {
     homeConnectClientSecretSource: getSecretSource(
       saved.homeConnectClientSecret,
       process.env.HOME_CONNECT_CLIENT_SECRET,
+    ),
+    hasCalendarIcsUrl: Boolean(config.calendarIcsUrl),
+    calendarIcsUrlSource: getSecretSource(
+      saved.calendarIcsUrl,
+      process.env.CALENDAR_ICS_URL,
     ),
     tibberHomeId: config.tibberHomeId,
     tibberClientId: config.tibberClientId,

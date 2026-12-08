@@ -650,6 +650,64 @@ export function getDemoSnapshot(
     ],
   };
 
+  const calendar = {
+    configured: true,
+    connected: true,
+    calendarTitle: 'Familjekalender',
+    todayCount: 2,
+    lastUpdated: now.toISOString(),
+    events: [
+      {
+        id: 'demo-ev-1',
+        title: 'Fotbollsträning',
+        startIso: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 17, 30).toISOString(),
+        endIso: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 18, 45).toISOString(),
+        allDay: false,
+        location: 'Fjärås IP',
+        calendarName: 'Familj',
+        isToday: true,
+        isTomorrow: false,
+        isOngoing: false,
+      },
+      {
+        id: 'demo-ev-2',
+        title: 'Middag med mormor & morfar',
+        startIso: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 19, 0).toISOString(),
+        endIso: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 21, 0).toISOString(),
+        allDay: false,
+        location: 'Katjavägen 3',
+        calendarName: 'Familj',
+        isToday: true,
+        isTomorrow: false,
+        isOngoing: false,
+      },
+      {
+        id: 'demo-ev-3',
+        title: 'Tandläkaren',
+        startIso: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 10, 15).toISOString(),
+        endIso: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 11, 0).toISOString(),
+        allDay: false,
+        location: 'Kungsbacka',
+        calendarName: 'Familj',
+        isToday: false,
+        isTomorrow: true,
+        isOngoing: false,
+      },
+      {
+        id: 'demo-ev-4',
+        title: 'Utedag skola (ta med matsäck)',
+        startIso: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2, 0, 0).toISOString(),
+        endIso: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 3, 0, 0).toISOString(),
+        allDay: true,
+        location: null,
+        calendarName: 'Familj',
+        isToday: false,
+        isTomorrow: false,
+        isOngoing: false,
+      },
+    ],
+  };
+
   return {
     generatedAt: now.toISOString(),
     home: {
@@ -679,6 +737,8 @@ export function getDemoSnapshot(
       growattLocalConnected: false,
       homeConnectConfigured: false,
       homeConnectConnected: false,
+      calendarConfigured: false,
+      calendarConnected: false,
       warnings: [
         'Visar demoläge. Kopiera .env.example till .env.local och lägg in dina nycklar för live-data.',
       ],
@@ -716,6 +776,7 @@ export function getDemoSnapshot(
     strategy,
     autopilot: autopilotStatus,
     homeConnect,
+    calendar,
     devices,
   };
 }

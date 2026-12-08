@@ -124,6 +124,7 @@ export function SettingsDrawer({
   const [homeConnectRedirectUri, setHomeConnectRedirectUri] = useState('');
   const [homeConnectManualInput, setHomeConnectManualInput] = useState('');
   const [exchangingHc, setExchangingHc] = useState(false);
+  const [calendarIcsUrl, setCalendarIcsUrl] = useState('');
   const [solarLocationLabel, setSolarLocationLabel] = useState('Fjärås');
   const [solarLat, setSolarLat] = useState('57.4591');
   const [solarLon, setSolarLon] = useState('12.1751');
@@ -164,6 +165,7 @@ export function SettingsDrawer({
         setTibberAppPassword('');
         setMyUplinkClientSecret('');
         setHomeConnectClientSecret('');
+        setCalendarIcsUrl('');
       })
       .catch(() => {
         // non-fatal
@@ -196,6 +198,7 @@ export function SettingsDrawer({
         setTibberAppPassword('');
         setMyUplinkClientSecret('');
         setHomeConnectClientSecret('');
+        setCalendarIcsUrl('');
         setSaveFeedback({ tone: 'good', text: successMsg });
         onSettingsSaved();
       }
@@ -233,6 +236,7 @@ export function SettingsDrawer({
     if (homeConnectClientSecret.trim()) {
       payload.homeConnectClientSecret = homeConnectClientSecret.trim();
     }
+    if (calendarIcsUrl.trim()) payload.calendarIcsUrl = calendarIcsUrl.trim();
 
     await persistUpdate(
       payload,
@@ -246,7 +250,8 @@ export function SettingsDrawer({
       | 'tibberClientSecret'
       | 'tibberAppPassword'
       | 'myUplinkClientSecret'
-      | 'homeConnectClientSecret',
+      | 'homeConnectClientSecret'
+      | 'calendarIcsUrl',
     label: string,
   ) => {
     await persistUpdate(
@@ -561,6 +566,17 @@ export function SettingsDrawer({
                   </button>
                 )}
               </div>
+
+              <div className="integration-row">
+                <span>Familjekalender (Google iCal)</span>
+                <span className={`tone-tag ${status.calendarConnected ? 'good' : 'neutral'}`}>
+                  {status.calendarConnected
+                    ? 'Ansluten'
+                    : status.calendarConfigured
+                      ? 'Fel på länk'
+                      : 'Valfri'}
+                </span>
+              </div>
             </div>
 
             <div className="drawer-section">
@@ -637,6 +653,41 @@ export function SettingsDrawer({
                 </span>
               </div>
             )}
+
+            <div className="drawer-section">
+              <h3>Familjekalender (Google Kalender · iCal)</h3>
+              <div className="subtle-hint" style={{ marginTop: -2 }}>
+                <span>
+                  I Google Kalender (webben) → Inställningar → välj er familjekalender → kopiera{' '}
+                  <strong>Hemlig adress i iCal-format</strong> (slutar på <code>basic.ics</code>).
+                </span>
+              </div>
+              <label className="stack-field">
+                <span>
+                  Hemlig iCal-adress (.ics)
+                  <SecretBadge
+                    source={serverSettings?.calendarIcsUrlSource}
+                    onRevert={() => handleRevertSecret('calendarIcsUrl', 'Familjekalender (.ics)')}
+                  />
+                </span>
+                <input
+                  id="input-calendar-ics"
+                  className="field-input-full masked-secret"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  placeholder={
+                    serverSettings?.hasCalendarIcsUrl
+                      ? 'Sparad (lämna tomt för att behålla)'
+                      : 'https://calendar.google.com/calendar/ical/.../basic.ics'
+                  }
+                  value={calendarIcsUrl}
+                  onChange={(e) => setCalendarIcsUrl(e.target.value)}
+                />
+              </label>
+            </div>
 
             <div className="drawer-section">
               <h3>Siemens Home Connect (spis, ugn, disk, tvätt &amp; tork)</h3>

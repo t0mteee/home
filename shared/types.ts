@@ -402,6 +402,29 @@ export interface HomeConnectOverview {
   error?: string;
 }
 
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  startIso: string;
+  endIso: string | null;
+  allDay: boolean;
+  location?: string | null;
+  calendarName?: string | null;
+  isToday: boolean;
+  isTomorrow: boolean;
+  isOngoing: boolean;
+}
+
+export interface CalendarOverview {
+  configured: boolean;
+  connected: boolean;
+  calendarTitle?: string | null;
+  events: CalendarEvent[];
+  todayCount: number;
+  lastUpdated: string | null;
+  error?: string;
+}
+
 export interface IntegrationStatus {
   mode: 'live' | 'demo';
   tibberGraphqlConfigured: boolean;
@@ -422,6 +445,8 @@ export interface IntegrationStatus {
   growattLocalConnected: boolean;
   homeConnectConfigured: boolean;
   homeConnectConnected: boolean;
+  calendarConfigured: boolean;
+  calendarConnected: boolean;
   warnings: string[];
 }
 
@@ -462,6 +487,7 @@ export interface DashboardSnapshot {
   autopilot: NibeAutopilotStatus;
   growattLocal?: GrowattLocalStatus;
   homeConnect?: HomeConnectOverview;
+  calendar?: CalendarOverview;
   devices: ConnectedDevice[];
 }
 
@@ -479,6 +505,8 @@ export interface UiSettingsPayload {
   myUplinkClientSecretSource: SecretSource;
   hasHomeConnectClientSecret: boolean;
   homeConnectClientSecretSource: SecretSource;
+  hasCalendarIcsUrl: boolean;
+  calendarIcsUrlSource: SecretSource;
 
   // Editable non-secret fields
   tibberHomeId: string;
@@ -511,4 +539,5 @@ export interface UiSettingsUpdate extends Partial<UiSettingsPayload> {
   tibberAppPassword?: string | null;
   myUplinkClientSecret?: string | null;
   homeConnectClientSecret?: string | null;
+  calendarIcsUrl?: string | null;
 }
