@@ -2778,6 +2778,218 @@ select {
   color: var(--ink-muted);
 }
 
+/* Editable 12-Column Dashboard Grid & Widgets */
+.layout-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  flex-wrap: wrap;
+}
+
+.layout-edit-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  flex-wrap: wrap;
+}
+
+.layout-edit-info strong {
+  color: var(--ink);
+}
+
+.layout-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.layout-hidden-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.widget-slot {
+  grid-column: span var(--col-span, 12);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  transition: transform 150ms ease, opacity 150ms ease;
+}
+
+.widget-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.widget-slot.is-editing {
+  cursor: grab;
+}
+
+.widget-slot.is-editing:active {
+  cursor: grabbing;
+}
+
+.widget-slot.is-dragging {
+  opacity: 0.42;
+}
+
+.widget-slot.is-drag-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-xl);
+}
+
+.widget-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  flex-wrap: wrap;
+}
+
+.widget-toolbar-left,
+.widget-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.widget-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.75rem;
+  color: var(--ink);
+}
+
+.widget-move-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.widget-size-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+}
+
+.widget-size-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.widget-size-btn:hover {
+  color: var(--ink);
+}
+
+.widget-size-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.widget-mini-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-inset);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.widget-mini-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.widget-mini-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.widget-mini-btn.is-danger:hover {
+  color: var(--tone-alert);
+  border-color: var(--tone-alert);
+}
+
+.widget-collapsed-bar {
+  appearance: none;
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--ink);
+  text-align: left;
+}
+
+.widget-collapsed-bar:hover {
+  border-color: var(--border-strong);
+}
+
+.widget-collapsed-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.widget-collapsed-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid {
@@ -2792,6 +3004,10 @@ select {
   .secondary-grid,
   .equal-grid {
     grid-template-columns: 1fr;
+  }
+
+  .widget-slot {
+    grid-column: 1 / -1;
   }
 
   .appliances-grid {

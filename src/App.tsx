@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Eye, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   DashboardSnapshot,
@@ -9,6 +9,14 @@ import type {
 } from '../shared/types';
 import { AppliancesCard } from './components/AppliancesCard';
 import { CalendarCard } from './components/CalendarCard';
+import {
+  DEFAULT_WIDGET_LAYOUT,
+  DashboardWidget,
+  WIDGET_TITLES,
+  type WidgetConfig,
+  type WidgetId,
+  type WidgetSpan,
+} from './components/DashboardWidget';
 import { EnergyStrategyCard } from './components/EnergyStrategyCard';
 import { EvChargingCard } from './components/EvChargingCard';
 import { Header } from './components/Header';
@@ -32,6 +40,29 @@ function readStored<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function loadSavedLayout(): WidgetConfig[] {
+  const saved = readStored<WidgetConfig[] | null>('he-dashboard-layout-v1', null);
+  if (!Array.isArray(saved) || saved.length === 0) return DEFAULT_WIDGET_LAYOUT;
+  const validIds = new Set(DEFAULT_WIDGET_LAYOUT.map((w) => w.id));
+  const merged: WidgetConfig[] = [];
+  const seen = new Set<WidgetId>();
+  for (const item of saved) {
+    if (item && validIds.has(item.id) && !seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push({
+        id: item.id,
+        span: ([4, 5, 6, 7, 8, 12].includes(item.span) ? item.span : 12) as WidgetSpan,
+        collapsed: Boolean(item.collapsed),
+        hidden: Boolean(item.hidden),
+      });
+    }
+  }
+  for (const def of DEFAULT_WIDGET_LAYOUT) {
+    if (!seen.has(def.id)) merged.push(def);
+  }
+  return merged;
 }
 
 export default function App() {
@@ -66,6 +97,14 @@ export default function App() {
     readStored('he-solar-override', null),
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [layout, setLayout] = useState<WidgetConfig[]>(() => loadSavedLayout());
+  const [editLayout, setEditLayout] = useState(false);
+  const [draggingId, setDraggingId] = useState<WidgetId | null>(null);
+  const [dragOverId, setDragOverId] = useState<WidgetId | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem('he-dashboard-layout-v1', JSON.stringify(layout));
+  }, [layout]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -339,6 +378,139 @@ export default function App() {
   };
   const activeLive = liveLatest ?? snapshot.live.latest;
 
+  const visibleWidgets = layout.filter((w) => !w.hidden);
+  const hiddenWidgets = layout.filter((w) => w.hidden);
+
+  const reorderWidgets = (sourceId: WidgetId, targetId: WidgetId) => {
+    if (sourceId === targetId) return;
+    setLayout((prev) => {
+      const fromIdx = prev.findIndex((w) => w.id === sourceId);
+      const toIdx = prev.findIndex((w) => w.id === targetId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const moveWidget = (id: WidgetId, dir: -1 | 1) => {
+    const visIdx = visibleWidgets.findIndex((w) => w.id === id);
+    const target = visibleWidgets[visIdx + dir];
+    if (target) reorderWidgets(id, target.id);
+  };
+
+  const updateWidget = (id: WidgetId, patch: Partial<WidgetConfig>) => {
+    setLayout((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)));
+  };
+
+  const renderWidgetContent = (id: WidgetId) => {
+    switch (id) {
+      case 'live':
+        return (
+          <LiveEnergyHubCard
+            latest={activeLive}
+            history={liveHistory.length ? liveHistory : snapshot.live.history}
+            hourlyConsumption={snapshot.consumption.hourly}
+            mainFuseAmps={effectiveFuse}
+            pulseConnected={snapshot.status.tibberPulseConnected}
+            isDemo={snapshot.status.mode === 'demo'}
+            nibe={snapshot.nibe}
+            inverters={inverters}
+            chargers={chargers}
+            homeConnect={snapshot.homeConnect}
+          />
+        );
+      case 'strategy':
+        return (
+          <EnergyStrategyCard
+            strategy={snapshot.strategy}
+            plannerHours={plannerHours}
+            onChangePlannerHours={setPlannerHours}
+            cheapestWindow={cheapestWindow}
+            priceUnit={priceUnit}
+          />
+        );
+      case 'price':
+        return (
+          <PriceConsumptionChart
+            current={snapshot.prices.current}
+            todayPrices={snapshot.prices.today}
+            tomorrowPrices={snapshot.prices.tomorrow}
+            nativeResolution={snapshot.prices.resolution}
+            hourlyConsumption={snapshot.consumption.hourly}
+            cheapestWindow={cheapestWindow}
+            priceUnit={priceUnit}
+            viewResolution={viewResolution}
+            onChangeViewResolution={setViewResolution}
+            showTomorrow={showTomorrow}
+            onChangeShowTomorrow={setShowTomorrow}
+          />
+        );
+      case 'nibe':
+        return (
+          <NibeCard
+            nibe={snapshot.nibe}
+            status={snapshot.status}
+            currentPrice={snapshot.prices.current}
+            autopilot={snapshot.autopilot}
+            onUpdateAutopilot={handleUpdateAutopilot}
+            onEvaluateAutopilot={handleEvaluateAutopilot}
+            onRefresh={() => fetchOverview(true)}
+          />
+        );
+      case 'solar':
+        return (
+          <SolarCard
+            inverters={inverters}
+            forecast={snapshot.solarForecast}
+            latestLive={activeLive}
+            monthProductionKwh={snapshot.consumption.monthProductionKwh}
+            growattLocal={snapshot.growattLocal}
+          />
+        );
+      case 'ev':
+        return (
+          <EvChargingCard
+            vehicles={vehicles}
+            chargers={chargers}
+            otherDevices={otherDevices}
+            status={snapshot.status}
+            gridRewards={snapshot.gridRewards}
+            cheapestWindow={cheapestWindow}
+            priceUnit={priceUnit}
+          />
+        );
+      case 'history':
+        return (
+          <HistorySummaryCard
+            daily={snapshot.consumption.daily}
+            monthly={snapshot.consumption.monthly}
+            monthTotalKwh={snapshot.consumption.monthTotalKwh}
+            monthTotalCost={snapshot.consumption.monthTotalCost}
+            monthAvgUnitPrice={snapshot.consumption.monthAvgUnitPrice}
+            priceUnit={priceUnit}
+          />
+        );
+      case 'calendar':
+        return (
+          <CalendarCard
+            calendar={snapshot.calendar}
+            status={snapshot.status}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        );
+      case 'appliances':
+        return (
+          <AppliancesCard
+            homeConnect={snapshot.homeConnect}
+            status={snapshot.status}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        );
+    }
+  };
+
   return (
     <main className="app-shell">
       <Header
@@ -347,10 +519,57 @@ export default function App() {
         status={snapshot.status}
         theme={theme}
         isRefreshing={isRefreshing}
+        editLayout={editLayout}
+        hiddenCount={hiddenWidgets.length}
+        onToggleEditLayout={() => setEditLayout((v) => !v)}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onRefresh={() => fetchOverview(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      {editLayout && (
+        <div className="layout-edit-bar" role="region" aria-label="Anpassa layout">
+          <div className="layout-edit-info">
+            <strong>Anpassa layout:</strong>
+            <span>Dra kort (eller använd pilarna) · välj bredd (1/3, 1/2, 2/3, Hel) · minimera eller dölj.</span>
+          </div>
+          <div className="layout-edit-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setLayout(DEFAULT_WIDGET_LAYOUT)}
+            >
+              <RotateCcw size={14} />
+              Återställ standard
+            </button>
+            <button
+              type="button"
+              className="icon-btn is-primary"
+              onClick={() => setEditLayout(false)}
+            >
+              <Check size={14} />
+              Klar
+            </button>
+          </div>
+          {hiddenWidgets.length > 0 && (
+            <div className="layout-hidden-strip">
+              <span>Dolda kort (klicka för att visa igen):</span>
+              {hiddenWidgets.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  className="icon-btn"
+                  style={{ height: 28, padding: '0 9px', fontSize: '0.74rem' }}
+                  onClick={() => updateWidget(w.id, { hidden: false })}
+                >
+                  <Eye size={12} />
+                  {WIDGET_TITLES[w.id]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {oauthNotice && (
         <div className={`banner ${oauthNotice.tone === 'good' ? 'is-good' : 'is-warn'}`}>
@@ -376,100 +595,44 @@ export default function App() {
         </div>
       )}
 
-      {/* Row 1: Unified Live Power + Energy Flow + Today Totals | Smart Strategy + Planner */}
-      <div className="hero-two-grid">
-        <LiveEnergyHubCard
-          latest={activeLive}
-          history={liveHistory.length ? liveHistory : snapshot.live.history}
-          hourlyConsumption={snapshot.consumption.hourly}
-          mainFuseAmps={effectiveFuse}
-          pulseConnected={snapshot.status.tibberPulseConnected}
-          isDemo={snapshot.status.mode === 'demo'}
-          nibe={snapshot.nibe}
-          inverters={inverters}
-          chargers={chargers}
-          homeConnect={snapshot.homeConnect}
-        />
-
-        <EnergyStrategyCard
-          strategy={snapshot.strategy}
-          plannerHours={plannerHours}
-          onChangePlannerHours={setPlannerHours}
-          cheapestWindow={cheapestWindow}
-          priceUnit={priceUnit}
-        />
+      {/* Dynamic 12-column draggable, resizable, minimizable, hideable dashboard grid */}
+      <div className="dashboard-grid">
+        {visibleWidgets.map((cfg, idx) => (
+          <DashboardWidget
+            key={cfg.id}
+            cfg={cfg}
+            editMode={editLayout}
+            isDragging={draggingId === cfg.id}
+            isDragOver={dragOverId === cfg.id && draggingId !== cfg.id}
+            canMoveLeft={idx > 0}
+            canMoveRight={idx < visibleWidgets.length - 1}
+            onDragStart={() => setDraggingId(cfg.id)}
+            onDragOver={(e) => {
+              if (!editLayout) return;
+              e.preventDefault();
+              if (dragOverId !== cfg.id) setDragOverId(cfg.id);
+            }}
+            onDrop={(e) => {
+              if (!editLayout) return;
+              e.preventDefault();
+              const src = (e.dataTransfer.getData('text/plain') || draggingId) as WidgetId | '';
+              if (src) reorderWidgets(src, cfg.id);
+              setDraggingId(null);
+              setDragOverId(null);
+            }}
+            onDragEnd={() => {
+              setDraggingId(null);
+              setDragOverId(null);
+            }}
+            onMove={(dir) => moveWidget(cfg.id, dir)}
+            onChangeSpan={(span) => updateWidget(cfg.id, { span })}
+            onToggleCollapse={() => updateWidget(cfg.id, { collapsed: !cfg.collapsed })}
+            onHide={() => updateWidget(cfg.id, { hidden: true })}
+          >
+            {renderWidgetContent(cfg.id)}
+          </DashboardWidget>
+        ))}
       </div>
-
-      {/* Row 2: Unified Current Price + Interactive 15-min / Hourly Price & Consumption Chart */}
-      <PriceConsumptionChart
-        current={snapshot.prices.current}
-        todayPrices={snapshot.prices.today}
-        tomorrowPrices={snapshot.prices.tomorrow}
-        nativeResolution={snapshot.prices.resolution}
-        hourlyConsumption={snapshot.consumption.hourly}
-        cheapestWindow={cheapestWindow}
-        priceUnit={priceUnit}
-        viewResolution={viewResolution}
-        onChangeViewResolution={setViewResolution}
-        showTomorrow={showTomorrow}
-        onChangeShowTomorrow={setShowTomorrow}
-      />
-
-      {/* Row 4: Dedicated NIBE S735-4 (Settings/Elpatron/Autopilot/myUplink) + Dedicated Solar & Fjärås Forecast */}
-      <div className="equal-grid">
-        <NibeCard
-          nibe={snapshot.nibe}
-          status={snapshot.status}
-          currentPrice={snapshot.prices.current}
-          autopilot={snapshot.autopilot}
-          onUpdateAutopilot={handleUpdateAutopilot}
-          onEvaluateAutopilot={handleEvaluateAutopilot}
-          onRefresh={() => fetchOverview(true)}
-        />
-
-        <SolarCard
-          inverters={inverters}
-          forecast={snapshot.solarForecast}
-          latestLive={activeLive}
-          monthProductionKwh={snapshot.consumption.monthProductionKwh}
-          growattLocal={snapshot.growattLocal}
-        />
-      </div>
-
-      {/* Row 5: Dedicated EV, Charger & Tibber Grid Rewards + 7-Day & Monthly History */}
-      <div className="equal-grid">
-        <EvChargingCard
-          vehicles={vehicles}
-          chargers={chargers}
-          otherDevices={otherDevices}
-          status={snapshot.status}
-          gridRewards={snapshot.gridRewards}
-          cheapestWindow={cheapestWindow}
-          priceUnit={priceUnit}
-        />
-
-        <HistorySummaryCard
-          daily={snapshot.consumption.daily}
-          monthly={snapshot.consumption.monthly}
-          monthTotalKwh={snapshot.consumption.monthTotalKwh}
-          monthTotalCost={snapshot.consumption.monthTotalCost}
-          monthAvgUnitPrice={snapshot.consumption.monthAvgUnitPrice}
-          priceUnit={priceUnit}
-        />
-      </div>
-
-      {/* Row 6: Family Calendar (Google iCal) & Siemens Home Connect Smart Appliances */}
-      <CalendarCard
-        calendar={snapshot.calendar}
-        status={snapshot.status}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
-
-      <AppliancesCard
-        homeConnect={snapshot.homeConnect}
-        status={snapshot.status}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
 
       <SettingsDrawer
         open={settingsOpen}

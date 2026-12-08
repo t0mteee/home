@@ -1,4 +1,13 @@
-import { Maximize2, Minimize2, Moon, RefreshCw, SlidersHorizontal, Sun } from 'lucide-react';
+import {
+  Check,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Moon,
+  RefreshCw,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { IntegrationStatus } from '../../shared/types';
 
@@ -8,6 +17,9 @@ interface HeaderProps {
   status: IntegrationStatus;
   theme: 'dark' | 'light';
   isRefreshing: boolean;
+  editLayout: boolean;
+  hiddenCount: number;
+  onToggleEditLayout: () => void;
   onToggleTheme: () => void;
   onRefresh: () => void;
   onOpenSettings: () => void;
@@ -19,6 +31,9 @@ export function Header({
   status,
   theme,
   isRefreshing,
+  editLayout,
+  hiddenCount,
+  onToggleEditLayout,
   onToggleTheme,
   onRefresh,
   onOpenSettings,
@@ -121,6 +136,19 @@ export function Header({
           aria-label="Helskärm"
         >
           {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+
+        <button
+          id="btn-edit-layout"
+          type="button"
+          className={`icon-btn ${editLayout ? 'is-primary' : ''}`}
+          onClick={onToggleEditLayout}
+          title="Flytta, ändra storlek, minimera eller dölj kort"
+        >
+          {editLayout ? <Check size={15} /> : <LayoutGrid size={15} />}
+          <span>
+            {editLayout ? 'Klar' : hiddenCount > 0 ? `Anpassa (${hiddenCount} dolda)` : 'Anpassa'}
+          </span>
         </button>
 
         <button
