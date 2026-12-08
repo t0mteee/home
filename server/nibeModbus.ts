@@ -15,22 +15,31 @@ interface RegisterDef {
   signed: boolean;
 }
 
-// Verified NIBE S-series (S735 / S1155 / S1255) Modbus TCP register map
+// Verified NIBE S-series (S735 / S1155 / S1255) Modbus TCP register map (NIBE M12676SV)
 const REGISTERS: Record<string, RegisterDef> = {
   outdoorTemp: { address: 1, fc: 4, scale: 10, signed: true }, // BT1
   supplyTemp: { address: 5, fc: 4, scale: 10, signed: true }, // BT2
   returnTemp: { address: 7, fc: 4, scale: 10, signed: true }, // BT3
   hotWaterTop: { address: 8, fc: 4, scale: 10, signed: true }, // BT7
   hotWaterCharging: { address: 9, fc: 4, scale: 10, signed: true }, // BT6
+  exhaustAirTemp: { address: 19, fc: 4, scale: 10, signed: true }, // Frånluft BT20 (S735)
+  extractAirTemp: { address: 20, fc: 4, scale: 10, signed: true }, // Avluft BT21 (S735)
   roomTemp: { address: 26, fc: 4, scale: 10, signed: true }, // BT50
   degreeMinutes: { address: 11, fc: 3, scale: 10, signed: true }, // DM
   heatingCurve: { address: 26, fc: 3, scale: 1, signed: true }, // Heating curve
   curveOffset: { address: 30, fc: 3, scale: 1, signed: true }, // Curve offset (-10..+10)
   hotWaterDemand: { address: 56, fc: 3, scale: 1, signed: false }, // 0=Ekonomi, 1=Normal, 2=Lyx, 4=Smart
   moreHotWater: { address: 697, fc: 3, scale: 1, signed: false }, // 0=Off, 3=3h, 6=6h, 12=12h, 24=24h
+  calculatedSupplyTemp: { address: 1017, fc: 4, scale: 10, signed: true }, // Beräknad framledning
   priority: { address: 1028, fc: 4, scale: 1, signed: false }, // 10=Off, 20=HW, 30=Heat, 40=Pool, 60=Cool
   activeAdditionSteps: { address: 1029, fc: 4, scale: 1, signed: false }, // Active add. heat steps
   compressorHz: { address: 1046, fc: 4, scale: 10, signed: false }, // Inverter frequency (Hz * 10)
+  pumpSpeedPct: { address: 1102, fc: 4, scale: 1, signed: false }, // GP1 (%)
+  defrostRaw: { address: 1805, fc: 4, scale: 1, signed: false }, // 0=Av, 1=Aktiv, 2=Passiv (optional)
+  alarmCode: { address: 1975, fc: 4, scale: 1, signed: false }, // Larmnummer
+  fanSpeedPct: { address: 2133, fc: 4, scale: 1, signed: false }, // Fläkt GQ2 (%) (S735)
+  alarmActive: { address: 2195, fc: 4, scale: 1, signed: false }, // 0=Inget larm, 1=Aktivt larm
+  diverterValve: { address: 2196, fc: 4, scale: 1, signed: false }, // QN10: 0=Värme, 1=Varmvatten
   electricalAdditionKw: { address: 1027, fc: 4, scale: 100, signed: false }, // kW * 100
 };
 
@@ -263,6 +272,70 @@ export async function readNibeModbus(
             ? Math.round(values.activeAdditionSteps)
             : null;
 
+        const defrostCode = values.defrostRaw != null ? Math.round(values.defrostRaw) : null;
+        const defrostState: 'off' | 'active' | 'passive' | null =
+          defrostCode === 1 ? 'active' : defrostCode === 2 ? 'passive' : defrostCode === 0 ? 'off' : null;
+        const defrostLabel =
+          defrostState === 'active'
+            ? 'Aktiv avfrostning'
+            : defrostState === 'passive'
+              ? 'Passiv avfrostning'
+              : null;
+
+        const alarmActive =
+          values.alarmActive != null ? Math.round(values.alarmActive) === 1 : null;
+        const alarmCode =
+          values.alarmCode != null && values.alarmCode > 0 ? Math.round(values.alarmCode) : null;
+
+        const exhaustAirTemp =
+          values.exhaustAirTemp != null && values.exhaustAirTemp >= -10 && values.exhaustAirTemp <= 45
+            ? values.exhaustAirTemp
+            : null;
+        const extractAirTemp =
+          values.extractAirTemp != null && values.extractAirTemp >= -30 && values.extractAirTemp <= 40
+            ? values.extractAirTemp
+            : null;
+        const fanSpeedPct =
+          values.fanSpeedPct != null && values.fanSpeedPct >= 0 && values.fanSpeedPct <= 100
+            ? Math.round(values.fanSpeedPct)
+            : null;
+        const pumpSpeedPct =
+          values.pumpSpeedPct != null && values.pumpSpeedPct >= 0 && values.pumpSpeedPct <= 100
+            ? Math.round(values.pumpSpeedPct)
+            : null;
+        const calculatedSupplyTemp =
+          values.calculatedSupplyTemp != null && values.calculatedSupplyTemp >= 10 && values.calculatedSupplyTemp <= 75
+            ? values.calculatedSupplyTemp
+            : null;
+
+        const compHz = values.compressorHz;
+        const elpKw = values.electricalAdditionKw ?? 0;
+        const baseMode = prioCode != null ? (PRIORITY_LABELS[prioCode] ?? `Kod ${prioCode}`) : 'Aktiv';
+
+        let operatingMode = baseMode;
+        let compressorStatus: string | null = null;
+
+        if (alarmActive) {
+          operatingMode = alarmCode ? `Larm (#${alarmCode})` : 'Larm aktivt';
+          compressorStatus = compHz != null && compHz > 1 ? 'Kör (larm)' : 'Stoppad (larm)';
+        } else if (defrostLabel) {
+          operatingMode = defrostLabel;
+          compressorStatus = defrostLabel;
+        } else if (compHz != null && compHz > 1) {
+          compressorStatus = 'Kör';
+        } else if (compHz === 0) {
+          if (elpKw > 0.05) {
+            compressorStatus = 'Av (endast elpatron)';
+          } else if (prioCode === 10) {
+            compressorStatus = 'Viloläge';
+          } else if (extractAirTemp != null && extractAirTemp <= 2.5) {
+            // Exhaust-air heat pump (S735) with 0 Hz and cold extract air is typically defrosting/recovering
+            compressorStatus = 'Paus / avfrostning';
+          } else {
+            compressorStatus = 'Paus / väntar';
+          }
+        }
+
         const result: NibeTelemetry = {
           source: 'nibe_modbus',
           connected: true,
@@ -278,7 +351,7 @@ export async function readNibeModbus(
           supplyTemp: supply,
           returnTemp: ret,
           deltaT,
-          compressorHz: values.compressorHz,
+          compressorHz: compHz,
           electricalAdditionKw: values.electricalAdditionKw,
           degreeMinutes: values.degreeMinutes,
           heatingCurve:
@@ -290,7 +363,17 @@ export async function readNibeModbus(
             values.moreHotWater != null && values.moreHotWater >= 0 && values.moreHotWater <= 48
               ? Math.round(values.moreHotWater)
               : null,
-          operatingMode: prioCode != null ? (PRIORITY_LABELS[prioCode] ?? `Kod ${prioCode}`) : 'Aktiv',
+          operatingMode,
+          compressorStatus,
+          defrostState,
+          defrostLabel,
+          alarmActive,
+          alarmCode,
+          exhaustAirTemp,
+          extractAirTemp,
+          fanSpeedPct,
+          pumpSpeedPct,
+          calculatedSupplyTemp,
           settings: {
             startAdditionDm: null,
             startAdditionSource: 'default',

@@ -154,6 +154,28 @@ async function buildLiveSnapshot(
   if (modbusNibe && modbusNibe.connected) {
     const supply = modbusNibe.supplyTemp ?? myUplinkData?.supplyTemp ?? null;
     const ret = modbusNibe.returnTemp ?? myUplinkData?.returnTemp ?? null;
+    const defrostState =
+      modbusNibe.defrostState === 'active' || modbusNibe.defrostState === 'passive'
+        ? modbusNibe.defrostState
+        : (myUplinkData?.defrostState ?? modbusNibe.defrostState ?? null);
+    const defrostLabel =
+      modbusNibe.defrostLabel ?? myUplinkData?.defrostLabel ?? null;
+
+    // Prefer explicit alarm > defrost > myUplink rich status when 0 Hz > Modbus operating mode
+    const mergedOperatingMode = modbusNibe.alarmActive
+      ? modbusNibe.operatingMode
+      : defrostLabel
+        ? defrostLabel
+        : modbusNibe.operatingMode ?? myUplinkData?.priorityLabel ?? 'Aktiv';
+
+    const mergedCompressorStatus = modbusNibe.alarmActive
+      ? modbusNibe.compressorStatus
+      : defrostLabel
+        ? defrostLabel
+        : (modbusNibe.compressorHz ?? 0) === 0 && myUplinkData?.compressorStatus
+          ? myUplinkData.compressorStatus
+          : (modbusNibe.compressorStatus ?? myUplinkData?.compressorStatus ?? null);
+
     nibe = {
       ...modbusNibe,
       source: myUplinkConnected ? 'nibe_hybrid' : 'nibe_modbus',
@@ -172,6 +194,14 @@ async function buildLiveSnapshot(
       targetTemp: modbusNibe.targetTemp ?? dataApiNibe?.targetTemp ?? null,
       heatingCurve: modbusNibe.heatingCurve ?? myUplinkData?.heatingCurve ?? null,
       curveOffset: modbusNibe.curveOffset ?? myUplinkData?.curveOffset ?? null,
+      operatingMode: mergedOperatingMode,
+      compressorStatus: mergedCompressorStatus,
+      defrostState,
+      defrostLabel,
+      exhaustAirTemp: modbusNibe.exhaustAirTemp ?? myUplinkData?.exhaustAirTemp ?? null,
+      extractAirTemp: modbusNibe.extractAirTemp ?? myUplinkData?.extractAirTemp ?? null,
+      fanSpeedPct: modbusNibe.fanSpeedPct ?? myUplinkData?.fanSpeedPct ?? null,
+      pumpSpeedPct: modbusNibe.pumpSpeedPct ?? myUplinkData?.pumpSpeedPct ?? null,
     };
   } else if (myUplinkData && myUplinkData.connected) {
     const supply = myUplinkData.supplyTemp;
@@ -198,7 +228,14 @@ async function buildLiveSnapshot(
       heatingCurve: myUplinkData.heatingCurve,
       curveOffset: myUplinkData.curveOffset,
       moreHotWaterHours: null,
-      operatingMode: 'Aktiv (myUplink)',
+      operatingMode: myUplinkData.defrostLabel ?? myUplinkData.priorityLabel ?? 'Aktiv (myUplink)',
+      compressorStatus: myUplinkData.compressorStatus,
+      defrostState: myUplinkData.defrostState,
+      defrostLabel: myUplinkData.defrostLabel,
+      exhaustAirTemp: myUplinkData.exhaustAirTemp,
+      extractAirTemp: myUplinkData.extractAirTemp,
+      fanSpeedPct: myUplinkData.fanSpeedPct,
+      pumpSpeedPct: myUplinkData.pumpSpeedPct,
       lastUpdated: myUplinkData.lastUpdated,
     };
   } else if (dataApiNibe) {

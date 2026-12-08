@@ -177,6 +177,16 @@ export interface NibeTelemetry {
   curveOffset: number | null;
   moreHotWaterHours: number | null;
   operatingMode: string | null;
+  compressorStatus?: string | null;
+  defrostState?: 'off' | 'active' | 'passive' | null;
+  defrostLabel?: string | null;
+  alarmActive?: boolean | null;
+  alarmCode?: number | null;
+  exhaustAirTemp?: number | null; // Frånluft (BT20)
+  extractAirTemp?: number | null; // Avluft (BT21)
+  fanSpeedPct?: number | null; // Fläkt GQ2 (%)
+  pumpSpeedPct?: number | null; // Värmebärarpump GP1 (%)
+  calculatedSupplyTemp?: number | null; // Beräknad framledning (°C)
   roomSensors?: NibeRoomSensor[];
   settings?: NibeSettingsOverview;
   history?: NibeHistorySample[];

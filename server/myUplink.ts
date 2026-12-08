@@ -52,6 +52,14 @@ export interface MyUplinkExtractedData {
   additionHoursTotal: number | null;
   additionHoursHeating: number | null;
   additionHoursHotWater: number | null;
+  priorityLabel: string | null;
+  compressorStatus: string | null;
+  defrostState: 'off' | 'active' | 'passive' | null;
+  defrostLabel: string | null;
+  exhaustAirTemp: number | null;
+  extractAirTemp: number | null;
+  fanSpeedPct: number | null;
+  pumpSpeedPct: number | null;
   lastUpdated: string | null;
   error?: string;
 }
@@ -507,6 +515,108 @@ export class MyUplinkClient {
         ? Math.round(hwDemandPt.value)
         : null;
 
+    // Extract live Priority (55000), Defrost, Compressor Status, Air Temps (BT20/BT21), Fan & Pump (55021)
+    const translateNibeStatus = (raw: string | null | undefined): string | null => {
+      if (!raw) return null;
+      const t = raw.trim();
+      if (!t || /^[\d.,\s%-]+$/.test(t)) return null;
+      if (/defrost|avfrost/i.test(t)) {
+        if (/passiv/i.test(t)) return 'Passiv avfrostning';
+        if (/activ|aktiv/i.test(t)) return 'Aktiv avfrostning';
+        return 'Avfrostning';
+      }
+      if (/hot\s*water|varmvatten|dhw/i.test(t)) return 'Varmvatten';
+      if (/heat|värme|uppvärm/i.test(t)) return 'Uppvärmning';
+      if (/cool|kyla/i.test(t)) return 'Kyla';
+      if (/pool/i.test(t)) return 'Pool';
+      if (/block/i.test(t)) return 'Blockerad';
+      if (/wait|vänt/i.test(t)) return 'Väntar på start';
+      if (/start/i.test(t)) return 'Startar';
+      if (/stop|off|av\b|standby|idle/i.test(t)) return 'Viloläge';
+      if (/run|kör|on\b|active|aktiv/i.test(t)) return 'Kör';
+      return t;
+    };
+
+    const priorityPt = findPoint(this.lastRawPoints, {
+      ids: ['55000', '43086'],
+      namePatterns: [/^priority$|^prioritet$|^driftprioritering$/i],
+    });
+    const priorityLabel = translateNibeStatus(priorityPt?.strVal);
+
+    const defrostPt = findPoint(this.lastRawPoints, {
+      ids: ['1805', '43009', '40067'],
+      namePatterns: [/\bdefrost\b|avfrostning/i],
+      excludePatterns: [/time|tid|count|antal|temp|max|min|start|stop|interval|period/i],
+      excludeUnits: /°c|min|h|s|hz|kw|%/i,
+    });
+    let defrostState: 'off' | 'active' | 'passive' | null = null;
+    let defrostLabel: string | null = null;
+    if (defrostPt) {
+      const sv = (defrostPt.strVal ?? '').toLowerCase();
+      if (/passive|passiv/.test(sv) || defrostPt.value === 2) {
+        defrostState = 'passive';
+        defrostLabel = 'Passiv avfrostning';
+      } else if (/active|aktiv|defrost|avfrost|on|yes|ja/.test(sv) || defrostPt.value === 1) {
+        defrostState = 'active';
+        defrostLabel = 'Aktiv avfrostning';
+      } else if (/off|av|no|nej|none|inactiv/.test(sv) || defrostPt.value === 0) {
+        defrostState = 'off';
+      }
+    }
+
+    const compStatusPt = findPoint(this.lastRawPoints, {
+      ids: ['50095', '50096', '43427', '43122'],
+      namePatterns: [
+        /compressor\s*stat|status\s*kompressor|kompressor.*status|compressor\s*mode|driftstatus/i,
+      ],
+      excludePatterns: [/time|tid|start.*count|starter|freq|hz|energy|energi|temp|alarm|larm/i],
+      excludeUnits: /°c|hz|kw|kwh|h|min|%|bar/i,
+    });
+    let compressorStatus = translateNibeStatus(compStatusPt?.strVal);
+    if (!compressorStatus && compStatusPt) {
+      if (compStatusPt.value === 10187) {
+        compressorStatus = 'Avfrostning';
+        defrostState = defrostState ?? 'active';
+        defrostLabel = defrostLabel ?? 'Avfrostning';
+      } else if (compStatusPt.value === 15003) compressorStatus = 'Viloläge';
+      else if (compStatusPt.value === 15004) compressorStatus = 'Varmvatten';
+      else if (compStatusPt.value === 15005) compressorStatus = 'Uppvärmning';
+    }
+    if (compressorStatus && /avfrost/i.test(compressorStatus) && !defrostLabel) {
+      defrostState = 'active';
+      defrostLabel = compressorStatus;
+    }
+
+    const exhaustAirPt = findPoint(this.lastRawPoints, {
+      ids: ['40025', '19'],
+      namePatterns: [/\bbt20\b|exhaust\s*air|frånluft/i],
+      excludePatterns: [/avg|max|min|setpoint|fan|fläkt/i],
+      unitFilter: /°c|\bc\b/i,
+      valueCheck: (v) => v >= -10 && v <= 45,
+    });
+
+    const extractAirPt = findPoint(this.lastRawPoints, {
+      ids: ['40026', '20'],
+      namePatterns: [/\bbt21\b|extract\s*air|avluft/i],
+      excludePatterns: [/avg|max|min|setpoint|fan|fläkt/i],
+      unitFilter: /°c|\bc\b/i,
+      valueCheck: (v) => v >= -30 && v <= 40,
+    });
+
+    const pumpPt = findPoint(this.lastRawPoints, {
+      ids: ['55021', '43437'],
+      namePatterns: [/gp1|heating\s*medium.*pump|värmebärarpump/i],
+      unitFilter: /%/i,
+      valueCheck: (v) => v >= 0 && v <= 100,
+    });
+
+    const fanPt = findPoint(this.lastRawPoints, {
+      ids: ['40311', '43108'],
+      namePatterns: [/gq2|fan\s*speed|fläkthastighet/i],
+      unitFilter: /%/i,
+      valueCheck: (v) => v >= 0 && v <= 100,
+    });
+
     const addHoursTotal = addHoursTotalPt ? Number(addHoursTotalPt.value.toFixed(1)) : null;
     const addHoursHotWater = addHoursHwPt ? Number(addHoursHwPt.value.toFixed(1)) : null;
     const addHoursHeating =
@@ -540,6 +650,14 @@ export class MyUplinkClient {
       additionHoursTotal: addHoursTotal,
       additionHoursHeating: addHoursHeating,
       additionHoursHotWater: addHoursHotWater,
+      priorityLabel,
+      compressorStatus,
+      defrostState,
+      defrostLabel,
+      exhaustAirTemp: exhaustAirPt ? Number(exhaustAirPt.value.toFixed(1)) : null,
+      extractAirTemp: extractAirPt ? Number(extractAirPt.value.toFixed(1)) : null,
+      fanSpeedPct: fanPt ? Math.round(fanPt.value) : null,
+      pumpSpeedPct: pumpPt ? Math.round(pumpPt.value) : null,
       lastUpdated: new Date().toISOString(),
     };
 

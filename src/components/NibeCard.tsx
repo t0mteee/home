@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   Bot,
   Droplets,
   Flame,
@@ -7,9 +8,11 @@ import {
   LineChart,
   Link2,
   Minus,
+  PauseCircle,
   Plus,
   ShieldCheck,
   Sliders,
+  Snowflake,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type {
@@ -207,22 +210,56 @@ export function NibeCard({
               Autopilot
             </span>
           )}
-          <span
-            className={`tone-tag ${
-              elpatronActive ? 'alert' : nibe.connected ? 'good' : 'neutral'
-            }`}
-          >
-            {elpatronActive ? (
-              <>
-                <Flame size={13} />
-                Elpatron ({nibe.electricalAdditionKw?.toFixed(1)} kW)
-              </>
-            ) : nibe.connected ? (
-              nibe.operatingMode || 'Aktiv'
-            ) : (
-              'Ej ansluten'
-            )}
-          </span>
+          {(() => {
+            const isDefrost =
+              nibe.defrostState === 'active' ||
+              nibe.defrostState === 'passive' ||
+              /avfrost|defrost/i.test(`${nibe.operatingMode ?? ''} ${nibe.compressorStatus ?? ''}`);
+            const isAlarm = Boolean(nibe.alarmActive);
+            const isHotWater = /varmvatten/i.test(nibe.operatingMode ?? '');
+            const isStandby =
+              /viloläge|paus|vänt|block/i.test(nibe.operatingMode ?? '') ||
+              (nibe.compressorHz === 0 && !elpatronActive && !isDefrost);
+
+            const tone = !nibe.connected
+              ? 'neutral'
+              : isAlarm || elpatronActive
+                ? 'alert'
+                : isDefrost || /block/i.test(nibe.compressorStatus ?? '')
+                  ? 'warn'
+                  : isStandby
+                    ? 'neutral'
+                    : 'good';
+
+            const label = !nibe.connected
+              ? 'Ej ansluten'
+              : isAlarm
+                ? nibe.operatingMode || 'Larm aktivt'
+                : elpatronActive
+                  ? `Elpatron (${nibe.electricalAdditionKw?.toFixed(1)} kW)`
+                  : isDefrost
+                    ? nibe.defrostLabel || nibe.operatingMode || 'Avfrostning'
+                    : nibe.compressorHz === 0 && nibe.compressorStatus && !/kör/i.test(nibe.compressorStatus)
+                      ? `${nibe.operatingMode || 'Aktiv'} · ${nibe.compressorStatus}`
+                      : nibe.operatingMode || 'Aktiv';
+
+            return (
+              <span className={`tone-tag ${tone}`}>
+                {isAlarm ? (
+                  <AlertTriangle size={13} />
+                ) : elpatronActive ? (
+                  <Flame size={13} />
+                ) : isDefrost ? (
+                  <Snowflake size={13} />
+                ) : isHotWater ? (
+                  <Droplets size={13} />
+                ) : isStandby ? (
+                  <PauseCircle size={13} />
+                ) : null}
+                {label}
+              </span>
+            );
+          })()}
         </div>
       </div>
 
@@ -359,6 +396,7 @@ export function NibeCard({
                 {nibe.compressorHz != null
                   ? `${nibe.compressorHz.toLocaleString('sv-SE', { maximumFractionDigits: 1 })} Hz`
                   : '—'}
+                {nibe.compressorStatus ? ` · ${nibe.compressorStatus}` : ''}
               </strong>
             </div>
             <div className="stat-cell">
@@ -368,6 +406,38 @@ export function NibeCard({
               </strong>
             </div>
           </div>
+
+          {(nibe.exhaustAirTemp != null ||
+            nibe.extractAirTemp != null ||
+            nibe.fanSpeedPct != null ||
+            nibe.pumpSpeedPct != null ||
+            nibe.calculatedSupplyTemp != null) && (
+            <div className="stat-row">
+              {(nibe.exhaustAirTemp != null || nibe.extractAirTemp != null) && (
+                <div className="stat-cell">
+                  <span>Frånluft → Avluft</span>
+                  <strong>
+                    {formatTemp(nibe.exhaustAirTemp)} → {formatTemp(nibe.extractAirTemp)}
+                  </strong>
+                </div>
+              )}
+              {(nibe.fanSpeedPct != null || nibe.pumpSpeedPct != null) && (
+                <div className="stat-cell">
+                  <span>Fläkt / Pump</span>
+                  <strong>
+                    {nibe.fanSpeedPct != null ? `${nibe.fanSpeedPct} %` : '—'} /{' '}
+                    {nibe.pumpSpeedPct != null ? `${nibe.pumpSpeedPct} %` : '—'}
+                  </strong>
+                </div>
+              )}
+              {nibe.calculatedSupplyTemp != null && (
+                <div className="stat-cell">
+                  <span>Beräknad framledning</span>
+                  <strong>{formatTemp(nibe.calculatedSupplyTemp)}</strong>
+                </div>
+              )}
+            </div>
+          )}
 
           {nibe.connected && nibe.writable && (
             <div className="nibe-control-stack">
