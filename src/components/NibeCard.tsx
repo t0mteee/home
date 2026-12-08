@@ -745,11 +745,29 @@ export function NibeCard({
           </div>
 
           <div className="autopilot-guards-row">
+            <label className="guard-field" title="Din normala kurvförskjutning som Autopiloten utgår ifrån (+1 vid förvärmning, -1 vid pristopp)">
+              <span>Grundkurva (offset)</span>
+              <input
+                className="field-input"
+                style={{ width: 68 }}
+                type="number"
+                step={1}
+                min={-10}
+                max={10}
+                value={autopilot.config.baseCurveOffset ?? Math.round(nibe.curveOffset ?? 0)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val)) {
+                    onUpdateAutopilot({ baseCurveOffset: Math.round(val) });
+                  }
+                }}
+              />
+            </label>
             <label className="guard-field">
               <span>Min innetemp (°C)</span>
               <input
                 className="field-input"
-                style={{ width: 78 }}
+                style={{ width: 74 }}
                 type="number"
                 step={0.5}
                 min={18}
@@ -764,7 +782,7 @@ export function NibeCard({
               <span>Min gradminuter</span>
               <input
                 className="field-input"
-                style={{ width: 84 }}
+                style={{ width: 82 }}
                 type="number"
                 step={50}
                 min={-650}

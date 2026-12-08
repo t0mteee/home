@@ -16,13 +16,18 @@ const DEFAULT_CONFIG: NibeAutopilotConfig = {
   enabled: false, // Explicit opt-in for safety
   hotWaterBoostEnabled: true, // Uses compressor-first Hot Water Demand = Lyx (reg 56)
   allowElpatronBoost: false, // Off by default so boost avoids elpatron!
-  peakShavingEnabled: true, // Mild -1 curve offset during VERY_EXPENSIVE
-  preHeatEnabled: true, // Mild +1 curve offset before upcoming expensive peak
+  peakShavingEnabled: true, // Mild -1 relative to baseCurveOffset during VERY_EXPENSIVE
+  preHeatEnabled: true, // Mild +1 relative to baseCurveOffset before upcoming expensive peak
   blockElpatronOnPeak: false, // Opt-in Modbus AUX 2740=3 block during expensive hours
+  baseCurveOffset: null, // Auto-captured from NIBE's current offset (e.g. -2)
   minIndoorTemp: 20.5,
   minDegreeMinutes: -400,
   solarExportThresholdW: 1200,
 };
+
+function fmtOffset(val: number): string {
+  return val > 0 ? `+${val}` : String(val);
+}
 
 interface PersistedAutopilot {
   config: NibeAutopilotConfig;
@@ -229,6 +234,12 @@ export class NibeAutopilotManager {
         typeof patch.blockElpatronOnPeak === 'boolean'
           ? patch.blockElpatronOnPeak
           : this.state.config.blockElpatronOnPeak,
+      baseCurveOffset:
+        patch.baseCurveOffset === null
+          ? null
+          : typeof patch.baseCurveOffset === 'number' && Number.isFinite(patch.baseCurveOffset)
+            ? Math.max(-10, Math.min(10, Math.round(patch.baseCurveOffset)))
+            : this.state.config.baseCurveOffset,
       minIndoorTemp:
         typeof patch.minIndoorTemp === 'number' && Number.isFinite(patch.minIndoorTemp)
           ? Math.max(17, Math.min(24, Number(patch.minIndoorTemp.toFixed(1))))
@@ -283,6 +294,16 @@ export class NibeAutopilotManager {
     const cfg = this.state.config;
     this.state.lastEvaluatedAt = new Date().toISOString();
 
+    // Auto-capture user's baseline curve offset whenever autopilot is idle and not yet explicitly set
+    if (
+      this.state.managedCurveMode === 'none' &&
+      cfg.baseCurveOffset == null &&
+      nibe.connected &&
+      nibe.curveOffset != null
+    ) {
+      cfg.baseCurveOffset = Math.max(-10, Math.min(10, Math.round(nibe.curveOffset)));
+    }
+
     if (!cfg.enabled) {
       this.state.activeAction = 'Avstängd';
       this.save();
@@ -304,6 +325,11 @@ export class NibeAutopilotManager {
     const exportW = live?.powerProduction ?? 0;
     const canWrite = !isDemo && Boolean(modbusCfg?.host) && nibe.writable;
 
+    // Relative curve targets based on the user's own baseline offset (e.g. -2 -> preheat -1, shave -3, restore -2)
+    const baseOffset = cfg.baseCurveOffset ?? Math.round(nibe.curveOffset ?? 0);
+    const preheatOffset = Math.min(10, baseOffset + 1);
+    const shaveOffset = Math.max(-10, baseOffset - 1);
+
     const nowMs = Date.now();
     const upcomingPeakIn3h = upcomingPrices.some((p) => {
       const t = Date.parse(p.startsAt);
@@ -323,6 +349,21 @@ export class NibeAutopilotManager {
     const indoorOk = indoor == null || indoor >= cfg.minIndoorTemp;
     const dmOk = dm == null || dm > cfg.minDegreeMinutes;
 
+    const tryWrite = async (
+      cmd: Parameters<typeof writeNibeControl>[1],
+      label: string,
+    ): Promise<boolean> => {
+      if (!canWrite || !modbusCfg) return true;
+      const res = await writeNibeControl(modbusCfg, cmd);
+      if (!res.ok) {
+        const msg = res.error || 'Pumpen nekade skrivningen.';
+        this.state.lastDecisionReason = `${label} misslyckades: ${msg}`;
+        this.addLog(`Modbus-fel (${label})`, msg, 'warn');
+        return false;
+      }
+      return true;
+    };
+
     // Rule 1: Optional Elpatron block during expensive peaks (via Modbus AUX 2740=3)
     const shouldBlockElpatron =
       cfg.blockElpatronOnPeak &&
@@ -331,21 +372,19 @@ export class NibeAutopilotManager {
       (outdoor == null || outdoor > -10);
 
     if (shouldBlockElpatron && !this.state.managedElpatronBlock) {
-      if (canWrite && modbusCfg) {
-        await writeNibeControl(modbusCfg, { type: 'block_addition', block: true });
+      if (await tryWrite({ type: 'block_addition', block: true }, 'Elpatron-spärr')) {
+        this.state.managedElpatronBlock = true;
+        this.addLog(
+          'Elpatron blockerad (AUX)',
+          `Dyrt elpris (${currentPrice?.total.toFixed(2).replace('.', ',')} kr) — spärrar direktel medan innetemp är OK.`,
+          'good',
+        );
       }
-      this.state.managedElpatronBlock = true;
-      this.addLog(
-        'Elpatron blockerad (AUX)',
-        `Dyrt elpris (${currentPrice?.total.toFixed(2).replace('.', ',')} kr) — spärrar direktel medan innetemp är OK.`,
-        'good',
-      );
     } else if (!shouldBlockElpatron && this.state.managedElpatronBlock) {
-      if (canWrite && modbusCfg) {
-        await writeNibeControl(modbusCfg, { type: 'block_addition', block: false });
+      if (await tryWrite({ type: 'block_addition', block: false }, 'Släpp elpatron-spärr')) {
+        this.state.managedElpatronBlock = false;
+        this.addLog('Elpatron-spärr släppt', 'Pristopp över eller temperatur-/köldspärr nådd.', 'neutral');
       }
-      this.state.managedElpatronBlock = false;
-      this.addLog('Elpatron-spärr släppt', 'Pristopp över eller temperatur-/köldspärr nådd.', 'neutral');
     }
 
     // Rule 2: Compressor-safe Hot Water Boost (reg 56 = Lyx)
@@ -356,18 +395,20 @@ export class NibeAutopilotManager {
         : `Mycket billigt elpris (${currentPrice?.total.toFixed(2).replace('.', ',')} kr) — laddar varmvatten via kompressor (Lyx).`;
 
       if (!this.state.managedHwBoost) {
-        if (canWrite && modbusCfg) {
-          const cmd = cfg.allowElpatronBoost
-            ? ({ type: 'hot_water', hours: 3 } as const)
-            : ({ type: 'hot_water_demand', mode: 2 } as const);
-          await writeNibeControl(modbusCfg, cmd);
+        const cmd = cfg.allowElpatronBoost
+          ? ({ type: 'hot_water', hours: 3 } as const)
+          : ({ type: 'hot_water_demand', mode: 2 } as const);
+        if (await tryWrite(cmd, 'Varmvattenboost')) {
+          this.state.managedHwBoost = true;
+          this.addLog(
+            cfg.allowElpatronBoost ? 'Extra varmvatten (3h)' : 'Kompressor-boost (Lyx)',
+            isDemo ? `${reason} (Demoläge)` : reason,
+            'good',
+          );
+        } else {
+          this.save();
+          return this.getStatus(history24h, elpatronMinutes24h);
         }
-        this.state.managedHwBoost = true;
-        this.addLog(
-          cfg.allowElpatronBoost ? 'Extra varmvatten (3h)' : 'Kompressor-boost (Lyx)',
-          isDemo ? `${reason} (Demoläge)` : reason,
-          'good',
-        );
       }
       this.state.activeAction = cfg.allowElpatronBoost
         ? 'Extra varmvatten (3h)'
@@ -376,25 +417,22 @@ export class NibeAutopilotManager {
       this.save();
       return this.getStatus(history24h, elpatronMinutes24h);
     } else if (this.state.managedHwBoost) {
-      if (canWrite && modbusCfg) {
-        await writeNibeControl(
-          modbusCfg,
-          cfg.allowElpatronBoost
-            ? { type: 'hot_water', hours: 0 }
-            : { type: 'hot_water_demand', mode: 4 },
+      const restoreCmd = cfg.allowElpatronBoost
+        ? ({ type: 'hot_water', hours: 0 } as const)
+        : ({ type: 'hot_water_demand', mode: 4 } as const);
+      if (await tryWrite(restoreCmd, 'Återställ varmvatten')) {
+        this.state.managedHwBoost = false;
+        this.addLog(
+          'Varmvatten återställt',
+          hwTemp != null && hwTemp >= 54.5
+            ? `Varmvatten uppe i ${hwTemp.toFixed(1).replace('.', ',')} °C.`
+            : 'Lågpris-/solfönster avslutat.',
+          'neutral',
         );
       }
-      this.state.managedHwBoost = false;
-      this.addLog(
-        'Varmvatten återställt',
-        hwTemp != null && hwTemp >= 54.5
-          ? `Varmvatten uppe i ${hwTemp.toFixed(1).replace('.', ',')} °C.`
-          : 'Lågpris-/solfönster avslutat.',
-        'neutral',
-      );
     }
 
-    // Rule 3: Pre-heating (+1 curve) before upcoming expensive peak during cheap/solar window
+    // Rule 3: Pre-heating (+1 relative to baseCurveOffset) before upcoming expensive peak
     if (
       cfg.preHeatEnabled &&
       (isCheap || solarSurplus) &&
@@ -403,22 +441,22 @@ export class NibeAutopilotManager {
       (indoor == null || indoor < cfg.minIndoorTemp + 1.5)
     ) {
       if (this.state.managedCurveMode !== 'preheat') {
-        if (canWrite && modbusCfg) {
-          await writeNibeControl(modbusCfg, { type: 'curve_offset', offset: 1 });
+        if (await tryWrite({ type: 'curve_offset', offset: preheatOffset }, 'Förvärmning')) {
+          this.state.managedCurveMode = 'preheat';
+          const reason = `Pristopp väntar inom 3h — förvärmer huset (+1 till ${fmtOffset(preheatOffset)}, bas ${fmtOffset(baseOffset)}).`;
+          this.addLog(`Förvärmning (${fmtOffset(preheatOffset)})`, isDemo ? `${reason} (Demoläge)` : reason, 'good');
+        } else {
+          this.save();
+          return this.getStatus(history24h, elpatronMinutes24h);
         }
-        this.state.managedCurveMode = 'preheat';
-        const reason =
-          'Pristopp väntar inom 3h — förvärmer huset lätt (+1 kurva) under lågpris/solöverskott.';
-        this.addLog('Förvärmning (+1)', isDemo ? `${reason} (Demoläge)` : reason, 'good');
       }
-      this.state.activeAction = 'Förvärmning (+1)';
-      this.state.lastDecisionReason =
-        'Lagrar billig värme i huset inför kommande pristopp (+1 kurvförskjutning).';
+      this.state.activeAction = `Förvärmning (${fmtOffset(preheatOffset)})`;
+      this.state.lastDecisionReason = `Lagrar billig värme i huset inför kommande pristopp (kurva ${fmtOffset(preheatOffset)}, bas ${fmtOffset(baseOffset)}).`;
       this.save();
       return this.getStatus(history24h, elpatronMinutes24h);
     }
 
-    // Rule 4: Mild peak shaving (-1 curve) during VERY_EXPENSIVE with strict safety guards
+    // Rule 4: Mild peak shaving (-1 relative to baseCurveOffset) during VERY_EXPENSIVE
     if (cfg.peakShavingEnabled && isVeryExpensive) {
       if (!indoorOk || !dmOk || elpatronActive) {
         this.state.activeAction = 'Säkerhetsspärr aktiv';
@@ -432,32 +470,37 @@ export class NibeAutopilotManager {
       }
 
       if (this.state.managedCurveMode !== 'shave') {
-        if (canWrite && modbusCfg) {
-          await writeNibeControl(modbusCfg, { type: 'curve_offset', offset: -1 });
+        if (await tryWrite({ type: 'curve_offset', offset: shaveOffset }, 'Topp-sparning')) {
+          this.state.managedCurveMode = 'shave';
+          const reason = `Mycket dyrt elpris (${currentPrice?.total.toFixed(2).replace('.', ',')} kr) — sänker kurvan -1 till ${fmtOffset(shaveOffset)} (bas ${fmtOffset(baseOffset)}).`;
+          this.addLog(`Topp-sparning (${fmtOffset(shaveOffset)})`, isDemo ? `${reason} (Demoläge)` : reason, 'warn');
+        } else {
+          this.save();
+          return this.getStatus(history24h, elpatronMinutes24h);
         }
-        this.state.managedCurveMode = 'shave';
-        const reason = `Mycket dyrt elpris (${currentPrice?.total.toFixed(2).replace('.', ',')} kr) — sänker kurvförskjutning till -1.`;
-        this.addLog('Topp-sparning (-1)', isDemo ? `${reason} (Demoläge)` : reason, 'warn');
       }
-      this.state.activeAction = 'Topp-sparning (-1)';
-      this.state.lastDecisionReason = `Sänkt kurvförskjutning (-1) under pristopp. Spärrar: ≥${cfg.minIndoorTemp} °C & >${cfg.minDegreeMinutes} GM.`;
+      this.state.activeAction = `Topp-sparning (${fmtOffset(shaveOffset)})`;
+      this.state.lastDecisionReason = `Sänkt kurvförskjutning till ${fmtOffset(shaveOffset)} (bas ${fmtOffset(baseOffset)}). Spärrar: ≥${cfg.minIndoorTemp} °C & >${cfg.minDegreeMinutes} GM.`;
       this.save();
       return this.getStatus(history24h, elpatronMinutes24h);
     }
 
-    // Restore curve offset to 0 when neither preheating nor shaving
+    // Restore curve offset to user's baseCurveOffset when neither preheating nor shaving
     if (this.state.managedCurveMode !== 'none') {
-      if (canWrite && modbusCfg) {
-        await writeNibeControl(modbusCfg, { type: 'curve_offset', offset: 0 });
+      if (await tryWrite({ type: 'curve_offset', offset: baseOffset }, 'Återställ kurva')) {
+        this.state.managedCurveMode = 'none';
+        this.addLog(
+          `Kurva återställd (${fmtOffset(baseOffset)})`,
+          `Återgår till din grundförskjutning (${fmtOffset(baseOffset)}).`,
+          'neutral',
+        );
       }
-      this.state.managedCurveMode = 'none';
-      this.addLog('Kurva återställd (0)', 'Återgår till normal värmekurva.', 'neutral');
     }
 
     this.state.activeAction = this.state.managedElpatronBlock
       ? 'Elpatron blockerad'
       : 'Standby (optimalt läge)';
-    this.state.lastDecisionReason = `Bevakar priser, solöverskott & kommande toppar. Spärrar: innetemp ≥ ${cfg.minIndoorTemp} °C, GM > ${cfg.minDegreeMinutes}.`;
+    this.state.lastDecisionReason = `Bevakar priser, solöverskott & kommande toppar. Grundkurva: ${fmtOffset(baseOffset)}, spärrar: ≥${cfg.minIndoorTemp} °C, GM > ${cfg.minDegreeMinutes}.`;
     this.save();
     return this.getStatus(history24h, elpatronMinutes24h);
   }

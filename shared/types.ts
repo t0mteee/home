@@ -257,6 +257,7 @@ export interface NibeAutopilotConfig {
   peakShavingEnabled: boolean;
   preHeatEnabled: boolean;
   blockElpatronOnPeak: boolean;
+  baseCurveOffset: number | null;
   minIndoorTemp: number;
   minDegreeMinutes: number;
   solarExportThresholdW: number;
