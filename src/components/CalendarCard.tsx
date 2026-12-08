@@ -1,4 +1,4 @@
-import { Calendar, Clock, MapPin, Settings } from 'lucide-react';
+import { Calendar, Settings } from 'lucide-react';
 import type { CalendarEvent, CalendarOverview, IntegrationStatus } from '../../shared/types';
 import { formatTimeHM } from '../utils/format';
 
@@ -17,14 +17,18 @@ function formatDayHeading(ev: CalendarEvent): string {
     .replace('.', '');
 }
 
-function formatEventTimeSpan(ev: CalendarEvent): string {
+function formatCompactTime(ev: CalendarEvent): string {
   if (ev.allDay) return 'Heldag';
-  const start = formatTimeHM(ev.startIso);
-  if (ev.endIso) {
-    const end = formatTimeHM(ev.endIso);
-    if (end !== start) return `${start}–${end}`;
-  }
-  return start;
+  return formatTimeHM(ev.startIso);
+}
+
+function formatFullTooltip(ev: CalendarEvent): string {
+  const span = ev.allDay
+    ? 'Heldag'
+    : ev.endIso
+      ? `${formatTimeHM(ev.startIso)}–${formatTimeHM(ev.endIso)}`
+      : formatTimeHM(ev.startIso);
+  return [span, ev.title, ev.location].filter(Boolean).join(' · ');
 }
 
 export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardProps) {
@@ -33,13 +37,10 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
   const events = calendar?.events ?? [];
   const todayCount = calendar?.todayCount ?? 0;
 
-  // Group events by local date day-key cleanly
   const groups: Array<{ key: string; label: string; isToday: boolean; items: CalendarEvent[] }> = [];
   for (const ev of events.slice(0, 10)) {
     const d = new Date(ev.startIso);
-    const key = ev.isToday
-      ? 'today'
-      : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const key = ev.isToday ? 'today' : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
     let grp = groups.find((g) => g.key === key);
     if (!grp) {
       grp = { key, label: formatDayHeading(ev), isToday: ev.isToday, items: [] };
@@ -49,11 +50,11 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
   }
 
   return (
-    <section className="panel" aria-label="Familjekalender">
+    <section className="panel calendar-panel-compact" aria-label="Familjekalender">
       <div className="panel-header">
         <span className="panel-title">
-          <Calendar size={14} />
-          {calendar?.calendarTitle || 'Familjekalender'} · Kommande 14 dagar
+          <Calendar size={13} />
+          {calendar?.calendarTitle || 'Familjekalender'}
         </span>
 
         <div className="appliances-header-badges">
@@ -71,9 +72,8 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
           <div className="appliances-connect-copy">
             <strong>Koppla er Google Familjekalender (30 sek, ingen inloggning)</strong>
             <p>
-              Öppna Google Kalender på webben → Inställningar → välj er familjekalender → kopiera{' '}
-              <strong>Hemlig adress i iCal-format</strong> (<code>.ics</code>) och klistra in i
-              Inställningar.
+              Google Kalender (webben) → Inställningar → familjekalender →{' '}
+              <strong>Hemlig adress i iCal-format</strong> (<code>.ics</code>).
             </p>
           </div>
           <div className="appliances-connect-actions">
@@ -92,9 +92,7 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
           )}
 
           {groups.length === 0 ? (
-            <div className="subtle-hint">
-              Inga kommande händelser hittades i kalendern de närmaste 14 dagarna.
-            </div>
+            <div className="subtle-hint">Inga kommande händelser de närmaste 14 dagarna.</div>
           ) : (
             <div className="calendar-agenda-grid">
               {groups.map((grp) => (
@@ -106,26 +104,19 @@ export function CalendarCard({ calendar, status, onOpenSettings }: CalendarCardP
                     <span className={`calendar-day-badge ${grp.isToday ? 'is-today' : ''}`}>
                       {grp.label}
                     </span>
-                    <span className="calendar-day-count">{grp.items.length}</span>
                   </div>
                   <div className="calendar-events-list">
                     {grp.items.map((ev) => (
                       <div
                         key={ev.id}
-                        className={`calendar-event-item ${ev.isOngoing ? 'is-ongoing' : ''}`}
+                        className={`calendar-event-inline ${ev.isOngoing ? 'is-ongoing' : ''}`}
+                        title={formatFullTooltip(ev)}
                       >
-                        <div className="calendar-event-time mono">
-                          <Clock size={11} />
-                          <span>{formatEventTimeSpan(ev)}</span>
-                          {ev.isOngoing && <em className="calendar-live-dot">Nu</em>}
-                        </div>
-                        <strong className="calendar-event-title">{ev.title}</strong>
-                        {ev.location && (
-                          <span className="calendar-event-loc">
-                            <MapPin size={10} />
-                            {ev.location}
-                          </span>
-                        )}
+                        <span className="calendar-event-time-inline mono">
+                          {formatCompactTime(ev)}
+                        </span>
+                        <span className="calendar-event-title-inline">{ev.title}</span>
+                        {ev.isOngoing && <em className="calendar-live-dot">Nu</em>}
                       </div>
                     ))}
                   </div>

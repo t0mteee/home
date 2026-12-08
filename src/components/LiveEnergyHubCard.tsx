@@ -264,39 +264,60 @@ export function LiveEnergyHubCard({
       {/* Animated Energy Flow */}
       <div className={`flow-canvas ${hasAppliances ? 'has-appliances' : 'flow-canvas-compact'}`}>
         <div className={hasAppliances ? 'flow-stage' : undefined} style={!hasAppliances ? { position: 'relative', height: '100%', width: '100%' } : undefined}>
-          <svg viewBox="0 0 520 205" className="flow-svg" aria-hidden="true">
-            <path d="M 110 48 C 185 48, 200 102, 260 102" className="flow-rail" />
-            <path d="M 410 48 C 335 48, 320 102, 260 102" className="flow-rail" />
-            <path d="M 260 102 C 200 102, 185 156, 110 156" className="flow-rail" />
-            <path d="M 260 102 C 320 102, 335 156, 410 156" className="flow-rail" />
-            {hasAppliances && <path d="M 260 132 L 260 205" className="flow-rail" />}
+          <svg
+            viewBox="0 0 520 205"
+            preserveAspectRatio="none"
+            className="flow-svg"
+            aria-hidden="true"
+          >
+            <path d="M 45 44 C 165 44, 195 102, 260 102" className="flow-rail" vectorEffect="non-scaling-stroke" />
+            <path d="M 475 44 C 355 44, 325 102, 260 102" className="flow-rail" vectorEffect="non-scaling-stroke" />
+            <path d="M 260 102 C 195 102, 165 160, 45 160" className="flow-rail" vectorEffect="non-scaling-stroke" />
+            <path d="M 260 102 C 325 102, 355 160, 475 160" className="flow-rail" vectorEffect="non-scaling-stroke" />
+            {hasAppliances && (
+              <path d="M 260 130 L 260 205" className="flow-rail" vectorEffect="non-scaling-stroke" />
+            )}
 
             {solarActive && (
-              <path d="M 110 48 C 185 48, 200 102, 260 102" className="flow-active tone-solar" />
+              <path
+                d="M 45 44 C 165 44, 195 102, 260 102"
+                className="flow-active tone-solar"
+                vectorEffect="non-scaling-stroke"
+              />
             )}
             {gridActive && (
               <path
                 d={
                   isExporting
-                    ? 'M 260 102 C 320 102, 335 48, 410 48'
-                    : 'M 410 48 C 335 48, 320 102, 260 102'
+                    ? 'M 260 102 C 325 102, 355 44, 475 44'
+                    : 'M 475 44 C 355 44, 325 102, 260 102'
                 }
                 className={`flow-active ${isExporting ? 'tone-good' : 'tone-grid'}`}
+                vectorEffect="non-scaling-stroke"
               />
             )}
             {nibeActive && (
               <path
-                d="M 260 102 C 200 102, 185 156, 110 156"
+                d="M 260 102 C 195 102, 165 160, 45 160"
                 className={`flow-active ${
                   (nibe.electricalAdditionKw ?? 0) > 0.05 ? 'tone-alert' : 'tone-accent'
                 }`}
+                vectorEffect="non-scaling-stroke"
               />
             )}
             {evActive && (
-              <path d="M 260 102 C 320 102, 335 156, 410 156" className="flow-active tone-good" />
+              <path
+                d="M 260 102 C 325 102, 355 160, 475 160"
+                className="flow-active tone-good"
+                vectorEffect="non-scaling-stroke"
+              />
             )}
             {hasAppliances && anyApplianceActive && (
-              <path d="M 260 132 L 260 205" className="flow-active tone-good" />
+              <path
+                d="M 260 130 L 260 205"
+                className="flow-active tone-good"
+                vectorEffect="non-scaling-stroke"
+              />
             )}
           </svg>
 
