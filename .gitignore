@@ -1,0 +1,20 @@
+# Dependencies & build
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Environment secrets
+.env
+.env.local
+.env.*.local
+
+# Persisted OAuth tokens & local runtime data
+.data/
+
+# Logs & OS files
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

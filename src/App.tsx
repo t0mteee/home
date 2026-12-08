@@ -1,0 +1,338 @@
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { DashboardSnapshot, LiveMeasurement, PowerSample } from '../shared/types';
+import { CurrentPriceCard } from './components/CurrentPriceCard';
+import { Header } from './components/Header';
+import { LivePowerCard } from './components/LivePowerCard';
+import { NibeDevicesCard } from './components/NibeDevicesCard';
+import { PeakPowerCard } from './components/PeakPowerCard';
+import { PriceConsumptionChart } from './components/PriceConsumptionChart';
+import { SettingsDrawer } from './components/SettingsDrawer';
+import { TodayPlannerCard } from './components/TodayPlannerCard';
+import {
+  aggregatePricesToHourly,
+  findCheapestWindow,
+  type PriceUnitMode,
+} from './utils/format';
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw == null) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [liveLatest, setLiveLatest] = useState<LiveMeasurement | null>(null);
+  const [liveHistory, setLiveHistory] = useState<PowerSample[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [oauthNotice, setOauthNotice] = useState<{ tone: 'good' | 'warn'; text: string } | null>(
+    null,
+  );
+
+  // User preferences persisted locally per wall tablet / browser
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => readStored('he-theme', 'dark'));
+  const [priceUnit, setPriceUnit] = useState<PriceUnitMode>(() =>
+    readStored('he-price-unit', 'sek'),
+  );
+  const [plannerHours, setPlannerHours] = useState<number>(() =>
+    readStored('he-planner-hours', 3),
+  );
+  const [viewResolution, setViewResolution] = useState<'QUARTER_HOURLY' | 'HOURLY'>(() =>
+    readStored('he-chart-res', 'QUARTER_HOURLY'),
+  );
+  const [showTomorrow, setShowTomorrow] = useState<boolean>(() =>
+    readStored('he-show-tomorrow', true),
+  );
+  const [fuseOverride, setFuseOverride] = useState<number | null>(() =>
+    readStored('he-fuse-override', null),
+  );
+  const [peakTargetOverride, setPeakTargetOverride] = useState<number | null>(() =>
+    readStored('he-peak-override', null),
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Apply theme to document
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#0f1113' : '#f3f1ec');
+    }
+    localStorage.setItem('he-theme', JSON.stringify(theme));
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem('he-price-unit', JSON.stringify(priceUnit));
+  }, [priceUnit]);
+
+  useEffect(() => {
+    localStorage.setItem('he-planner-hours', JSON.stringify(plannerHours));
+  }, [plannerHours]);
+
+  useEffect(() => {
+    localStorage.setItem('he-chart-res', JSON.stringify(viewResolution));
+  }, [viewResolution]);
+
+  useEffect(() => {
+    localStorage.setItem('he-show-tomorrow', JSON.stringify(showTomorrow));
+  }, [showTomorrow]);
+
+  // Check OAuth callback query status once on mount
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauth = params.get('oauth');
+    const reason = params.get('reason');
+    if (oauth === 'connected') {
+      setOauthNotice({
+        tone: 'good',
+        text: 'Tibber Data API är nu kopplat! Enheter och NIBE-data hämtas automatiskt.',
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (oauth === 'error') {
+      setOauthNotice({
+        tone: 'warn',
+        text: `Kunde inte slutföra Tibber Data API-inloggningen${reason ? `: ${reason}` : '.'}`,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+
+  const fetchOverview = useCallback(async (force = false) => {
+    if (force) setIsRefreshing(true);
+    try {
+      const res = await fetch(`/api/overview${force ? '?refresh=1' : ''}`);
+      if (!res.ok) {
+        throw new Error(`Servern svarade med HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as DashboardSnapshot;
+      setSnapshot(data);
+      setError(null);
+      if (data.live.latest) {
+        setLiveLatest(data.live.latest);
+      }
+      if (data.live.history.length > 0) {
+        setLiveHistory(data.live.history);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Kunde inte hämta energidata');
+    } finally {
+      setLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  // Initial load + periodic refresh every 2 minutes (keeps prices, consumption & NIBE fresh)
+  useEffect(() => {
+    fetchOverview(false);
+    const id = setInterval(() => fetchOverview(false), 2 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [fetchOverview]);
+
+  // Subscribe to Server-Sent Events (/api/live) for real-time Tibber Pulse updates
+  const currentMode = snapshot?.status.mode;
+  useEffect(() => {
+    if (!currentMode) return;
+    const es = new EventSource('/api/live');
+
+    es.addEventListener('measurement', (evt) => {
+      try {
+        const m = JSON.parse((evt as MessageEvent).data) as LiveMeasurement;
+        setLiveLatest(m);
+        setLiveHistory((prev) => {
+          const next = [...prev, { timestamp: m.timestamp, power: m.power }];
+          return next.length > 90 ? next.slice(next.length - 90) : next;
+        });
+      } catch {
+        // ignore malformed event
+      }
+    });
+
+    return () => {
+      es.close();
+    };
+  }, [currentMode]);
+
+  const handleSwitchMode = async (mode: 'live' | 'demo') => {
+    await fetch('/api/mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+    setLiveHistory([]);
+    setLiveLatest(null);
+    await fetchOverview(true);
+  };
+
+  const handleDisconnectOauth = async () => {
+    await fetch('/api/auth/tibber/disconnect', { method: 'POST' });
+    await fetchOverview(true);
+  };
+
+  // Compute cheapest contiguous window across today + tomorrow
+  const cheapestWindow = useMemo(() => {
+    if (!snapshot) return null;
+    const allRaw = [...snapshot.prices.today, ...snapshot.prices.tomorrow];
+    const isQuarter =
+      snapshot.prices.resolution === 'QUARTER_HOURLY' && viewResolution === 'QUARTER_HOURLY';
+    const series =
+      snapshot.prices.resolution === 'QUARTER_HOURLY' && !isQuarter
+        ? aggregatePricesToHourly(allRaw)
+        : allRaw;
+
+    return findCheapestWindow(
+      series,
+      plannerHours,
+      isQuarter,
+      snapshot.prices.current?.total ?? null,
+    );
+  }, [snapshot, plannerHours, viewResolution]);
+
+  if (loading || !snapshot) {
+    return (
+      <main className="app-shell">
+        <div className="panel" style={{ padding: 36, alignItems: 'center', textAlign: 'center' }}>
+          <h1 className="topbar-title">Hem — Energipanel</h1>
+          <p style={{ color: 'var(--ink-secondary)', margin: 0 }}>
+            {error ? `Fel vid anslutning: ${error}` : 'Laddar energidata från Tibber...'}
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  const effectiveFuse = fuseOverride ?? snapshot.home.mainFuseSize;
+  const effectivePeakTarget = peakTargetOverride ?? snapshot.home.peakTargetKw;
+
+  return (
+    <main className="app-shell">
+      <Header
+        homeName={snapshot.home.name}
+        address={snapshot.home.address}
+        status={snapshot.status}
+        theme={theme}
+        isRefreshing={isRefreshing}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onRefresh={() => fetchOverview(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      {oauthNotice && (
+        <div className={`banner ${oauthNotice.tone === 'good' ? 'is-good' : 'is-warn'}`}>
+          <div className="banner-left">
+            {oauthNotice.tone === 'good' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+            <span>{oauthNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setOauthNotice(null)}
+          >
+            Stäng
+          </button>
+        </div>
+      )}
+
+      {snapshot.status.warnings.length > 0 && (
+        <div className="banner is-warn">
+          <div className="banner-left">
+            <AlertTriangle size={16} />
+            <span>{snapshot.status.warnings[0]}</span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setSettingsOpen(true)}
+          >
+            Visa status
+          </button>
+        </div>
+      )}
+
+      {/* Row 1: Primary Live Instruments */}
+      <div className="hero-grid">
+        <LivePowerCard
+          latest={liveLatest ?? snapshot.live.latest}
+          history={liveHistory.length ? liveHistory : snapshot.live.history}
+          mainFuseAmps={effectiveFuse}
+          pulseConnected={snapshot.status.tibberPulseConnected}
+          isDemo={snapshot.status.mode === 'demo'}
+        />
+
+        <CurrentPriceCard
+          current={snapshot.prices.current}
+          todayPrices={snapshot.prices.today}
+          tomorrowPrices={snapshot.prices.tomorrow}
+          priceUnit={priceUnit}
+        />
+
+        <TodayPlannerCard
+          latestLive={liveLatest ?? snapshot.live.latest}
+          hourlyConsumption={snapshot.consumption.hourly}
+          plannerHours={plannerHours}
+          onChangePlannerHours={setPlannerHours}
+          cheapestWindow={cheapestWindow}
+          priceUnit={priceUnit}
+        />
+      </div>
+
+      {/* Row 2: Interactive 15-min / Hourly Spot Price & Consumption Chart */}
+      <PriceConsumptionChart
+        todayPrices={snapshot.prices.today}
+        tomorrowPrices={snapshot.prices.tomorrow}
+        nativeResolution={snapshot.prices.resolution}
+        hourlyConsumption={snapshot.consumption.hourly}
+        cheapestWindow={cheapestWindow}
+        priceUnit={priceUnit}
+        viewResolution={viewResolution}
+        onChangeViewResolution={setViewResolution}
+        showTomorrow={showTomorrow}
+        onChangeShowTomorrow={setShowTomorrow}
+      />
+
+      {/* Row 3: NIBE S735-4 & Devices + Effekttariff Peak Guard */}
+      <div className="secondary-grid">
+        <NibeDevicesCard
+          nibe={snapshot.nibe}
+          devices={snapshot.devices}
+          status={snapshot.status}
+        />
+
+        <PeakPowerCard
+          topPeaks={snapshot.consumption.topPeaks}
+          topPeaksAverageKw={snapshot.consumption.topPeaksAverageKw}
+          peakTargetKw={effectivePeakTarget}
+          daily={snapshot.consumption.daily}
+          monthTotalKwh={snapshot.consumption.monthTotalKwh}
+          monthTotalCost={snapshot.consumption.monthTotalCost}
+        />
+      </div>
+
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        status={snapshot.status}
+        mainFuseAmps={effectiveFuse}
+        onChangeMainFuseAmps={(val) => {
+          setFuseOverride(val);
+          localStorage.setItem('he-fuse-override', JSON.stringify(val));
+        }}
+        peakTargetKw={effectivePeakTarget}
+        onChangePeakTargetKw={(val) => {
+          setPeakTargetOverride(val);
+          localStorage.setItem('he-peak-override', JSON.stringify(val));
+        }}
+        priceUnit={priceUnit}
+        onChangePriceUnit={setPriceUnit}
+        onSwitchMode={handleSwitchMode}
+        onDisconnectOauth={handleDisconnectOauth}
+      />
+    </main>
+  );
+}

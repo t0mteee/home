@@ -1,0 +1,352 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ConnectedDevice, DashboardSnapshot, NibeTelemetry } from '../shared/types.js';
+import { loadConfig } from './config.js';
+import { getDemoSnapshot, nextDemoLiveMeasurement } from './demoData.js';
+import { readNibeModbus } from './nibeModbus.js';
+import { TibberDataApiClient } from './tibberDataApi.js';
+import { clearTibberGraphqlCache, fetchTibberGraphqlOverview } from './tibberGraphql.js';
+import { TibberPulseManager } from './tibberLive.js';
+
+const config = loadConfig();
+const app = express();
+const pulseManager = new TibberPulseManager();
+const dataApiClient = new TibberDataApiClient(config);
+
+app.use(express.json());
+
+let demoModeForced = !config.tibberAccessToken && !dataApiClient.isAuthenticated();
+
+async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapshot> {
+  const warnings: string[] = [];
+  let gqlData = null;
+  let gqlConnected = false;
+
+  if (config.tibberAccessToken) {
+    try {
+      gqlData = await fetchTibberGraphqlOverview(
+        config.tibberAccessToken,
+        config.tibberHomeId || undefined,
+        forceRefresh,
+      );
+      gqlConnected = true;
+
+      if (gqlData.realTimeConsumptionEnabled) {
+        pulseManager.start(
+          config.tibberAccessToken,
+          gqlData.homeId,
+          gqlData.websocketSubscriptionUrl,
+        );
+      }
+    } catch (err) {
+      warnings.push(
+        `Tibber GraphQL: ${err instanceof Error ? err.message : 'Kunde inte hämta data'}`,
+      );
+    }
+  } else {
+    warnings.push('TIBBER_ACCESS_TOKEN saknas i .env.local (krävs för priser, historik & Tibber Pulse).');
+  }
+
+  let dataApiDevices: ConnectedDevice[] = [];
+  let dataApiNibe: NibeTelemetry | null = null;
+  let dataApiConnected = false;
+
+  if (dataApiClient.isAuthenticated()) {
+    try {
+      const res = await dataApiClient.getDevicesAndNibe(forceRefresh);
+      dataApiDevices = res.devices;
+      dataApiNibe = res.nibe;
+      dataApiConnected = true;
+    } catch (err) {
+      warnings.push(
+        `Tibber Data API: ${err instanceof Error ? err.message : 'Kunde inte hämta enheter'}`,
+      );
+    }
+  }
+
+  let modbusNibe: NibeTelemetry | null = null;
+  let nibeModbusConnected = false;
+  if (config.nibeModbusHost) {
+    modbusNibe = await readNibeModbus(
+      {
+        host: config.nibeModbusHost,
+        port: config.nibeModbusPort,
+        unitId: config.nibeModbusUnitId,
+      },
+      forceRefresh,
+    );
+    nibeModbusConnected = modbusNibe.connected;
+    if (!modbusNibe.connected && modbusNibe.error) {
+      warnings.push(modbusNibe.error);
+    }
+  }
+
+  // Merge NIBE telemetry: prefer local Modbus TCP for deep metrics, enrich with Data API target/indoor if missing
+  let nibe: NibeTelemetry;
+  if (modbusNibe && modbusNibe.connected) {
+    nibe = {
+      ...modbusNibe,
+      indoorTemp: modbusNibe.indoorTemp ?? dataApiNibe?.indoorTemp ?? null,
+      targetTemp: modbusNibe.targetTemp ?? dataApiNibe?.targetTemp ?? null,
+    };
+  } else if (dataApiNibe) {
+    nibe = dataApiNibe;
+  } else if (modbusNibe) {
+    nibe = modbusNibe;
+  } else {
+    nibe = {
+      source: 'unconfigured',
+      connected: false,
+      name: 'NIBE S735-4',
+      model: 'Ej ansluten ännu',
+      outdoorTemp: null,
+      indoorTemp: null,
+      targetTemp: null,
+      hotWaterTemp: null,
+      hotWaterChargingTemp: null,
+      supplyTemp: null,
+      returnTemp: null,
+      compressorHz: null,
+      electricalAdditionKw: null,
+      degreeMinutes: null,
+      operatingMode: null,
+      lastUpdated: null,
+    };
+  }
+
+  const latestLive = pulseManager.getLatest();
+
+  return {
+    generatedAt: new Date().toISOString(),
+    home: {
+      id: gqlData?.homeId ?? 'home',
+      name: gqlData?.homeName ?? 'Hemma',
+      address: gqlData?.address ?? '',
+      currency: gqlData?.currency ?? 'SEK',
+      mainFuseSize: gqlData?.mainFuseSize ?? config.mainFuseAmps,
+      peakTargetKw: config.peakTargetKw,
+    },
+    status: {
+      mode: 'live',
+      tibberGraphqlConfigured: Boolean(config.tibberAccessToken),
+      tibberGraphqlConnected: gqlConnected,
+      tibberPulseEnabled: gqlData?.realTimeConsumptionEnabled ?? false,
+      tibberPulseConnected: pulseManager.isConnected(),
+      tibberDataApiConfigured: dataApiClient.isConfigured(),
+      tibberDataApiConnected: dataApiConnected,
+      nibeModbusConfigured: Boolean(config.nibeModbusHost),
+      nibeModbusConnected,
+      warnings,
+    },
+    prices: {
+      resolution: gqlData?.resolution ?? 'QUARTER_HOURLY',
+      current: gqlData?.currentPrice ?? null,
+      today: gqlData?.todayPrices ?? [],
+      tomorrow: gqlData?.tomorrowPrices ?? [],
+      tomorrowAvailable: (gqlData?.tomorrowPrices?.length ?? 0) > 0,
+    },
+    consumption: {
+      hourly: gqlData?.hourlyConsumption ?? [],
+      daily: gqlData?.dailyConsumption ?? [],
+      monthTotalKwh: gqlData?.monthTotalKwh ?? 0,
+      monthTotalCost: gqlData?.monthTotalCost ?? 0,
+      topPeaks: gqlData?.topPeaks ?? [],
+      topPeaksAverageKw: gqlData?.topPeaksAverageKw ?? 0,
+    },
+    live: {
+      latest: latestLive,
+      history: pulseManager.getHistory(),
+    },
+    nibe,
+    devices: dataApiDevices,
+  };
+}
+
+// --- API Routes ---
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    mode: demoModeForced ? 'demo' : 'live',
+    tibberGraphqlConfigured: Boolean(config.tibberAccessToken),
+    tibberDataApiConfigured: dataApiClient.isConfigured(),
+    tibberDataApiAuthenticated: dataApiClient.isAuthenticated(),
+    tibberPulseConnected: pulseManager.isConnected(),
+    nibeModbusConfigured: Boolean(config.nibeModbusHost),
+  });
+});
+
+app.get('/api/overview', async (req, res) => {
+  const forceRefresh = req.query.refresh === '1';
+  const requestedDemo = req.query.demo === '1';
+  const useDemo = requestedDemo || demoModeForced;
+
+  if (useDemo) {
+    const snap = getDemoSnapshot(config.mainFuseAmps, config.peakTargetKw);
+    snap.status.tibberGraphqlConfigured = Boolean(config.tibberAccessToken);
+    snap.status.tibberDataApiConfigured = dataApiClient.isConfigured();
+    snap.status.tibberDataApiConnected = dataApiClient.isAuthenticated();
+    snap.status.nibeModbusConfigured = Boolean(config.nibeModbusHost);
+    res.json(snap);
+    return;
+  }
+
+  try {
+    const snapshot = await buildLiveSnapshot(forceRefresh);
+    res.json(snapshot);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Ett fel uppstod vid hämtning av energidata.',
+    });
+  }
+});
+
+app.post('/api/mode', (req, res) => {
+  const mode = req.body?.mode;
+  if (mode === 'demo') {
+    demoModeForced = true;
+  } else if (mode === 'live') {
+    demoModeForced = false;
+    clearTibberGraphqlCache();
+  }
+  res.json({ mode: demoModeForced ? 'demo' : 'live' });
+});
+
+// Server-Sent Events stream for real-time Tibber Pulse (or demo stream)
+app.get('/api/live', (req, res) => {
+  const useDemo = req.query.demo === '1' || demoModeForced;
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendEvent = (event: string, data: unknown) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  if (useDemo) {
+    sendEvent('measurement', nextDemoLiveMeasurement());
+    const timer = setInterval(() => {
+      sendEvent('measurement', nextDemoLiveMeasurement());
+    }, 2500);
+
+    req.on('close', () => {
+      clearInterval(timer);
+    });
+    return;
+  }
+
+  const latest = pulseManager.getLatest();
+  if (latest) {
+    sendEvent('measurement', latest);
+  } else {
+    sendEvent('status', { connected: pulseManager.isConnected() });
+  }
+
+  const unsubscribe = pulseManager.subscribe((measurement) => {
+    sendEvent('measurement', measurement);
+  });
+
+  const keepAlive = setInterval(() => {
+    res.write(': keepalive\n\n');
+  }, 20_000);
+
+  req.on('close', () => {
+    unsubscribe();
+    clearInterval(keepAlive);
+  });
+});
+
+// --- Tibber Data API OAuth2 Routes ---
+
+app.get('/api/auth/tibber/login', (req, res) => {
+  try {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const url = dataApiClient.createAuthorizeUrl(origin);
+    res.redirect(url);
+  } catch (err) {
+    res
+      .status(400)
+      .send(
+        err instanceof Error
+          ? err.message
+          : 'Tibber Data API OAuth är inte konfigurerat i .env.local.',
+      );
+  }
+});
+
+app.get('/api/auth/tibber/callback', async (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const error = typeof req.query.error === 'string' ? req.query.error : '';
+
+  if (error) {
+    res.redirect(`/?oauth=error&reason=${encodeURIComponent(error)}`);
+    return;
+  }
+
+  if (!code || !state) {
+    res.redirect('/?oauth=error&reason=missing_code');
+    return;
+  }
+
+  try {
+    await dataApiClient.handleCallback(code, state);
+    if (config.tibberAccessToken || dataApiClient.isAuthenticated()) {
+      demoModeForced = false;
+    }
+    res.redirect('/?oauth=connected');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'callback_failed';
+    res.redirect(`/?oauth=error&reason=${encodeURIComponent(msg)}`);
+  }
+});
+
+app.post('/api/auth/tibber/disconnect', (_req, res) => {
+  dataApiClient.disconnect();
+  res.json({ ok: true });
+});
+
+// Serve production Vite bundle when dist/ exists
+const distDir = path.resolve(process.cwd(), 'dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+// Start server
+const host = '0.0.0.0';
+app.listen(config.port, host, () => {
+  console.log(
+    `[HomeEnergy] Server running at http://localhost:${config.port} (mode=${
+      demoModeForced ? 'demo' : 'live'
+    })`,
+  );
+
+  // Warm up Tibber GraphQL + Pulse stream immediately on boot when token is present
+  if (config.tibberAccessToken && !demoModeForced) {
+    fetchTibberGraphqlOverview(config.tibberAccessToken, config.tibberHomeId || undefined)
+      .then((data) => {
+        console.log(`[HomeEnergy] Connected to Tibber home: ${data.homeName} (${data.homeId})`);
+        if (data.realTimeConsumptionEnabled) {
+          pulseManager.start(
+            config.tibberAccessToken,
+            data.homeId,
+            data.websocketSubscriptionUrl,
+          );
+          console.log('[HomeEnergy] Tibber Pulse live stream started');
+        }
+      })
+      .catch((err) => {
+        console.warn('[HomeEnergy] Initial Tibber warm-up failed:', err.message);
+      });
+  }
+});
