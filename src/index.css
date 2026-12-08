@@ -1008,6 +1008,27 @@ select {
   color: var(--tone-good);
 }
 
+.masked-secret {
+  -webkit-text-security: disc;
+}
+
+.revert-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--tone-warn);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.revert-link:hover {
+  text-decoration: underline;
+}
+
 .drawer-save-bar {
   position: sticky;
   bottom: -24px;

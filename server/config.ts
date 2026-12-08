@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UiSettingsPayload, UiSettingsUpdate } from '../shared/types.js';
+import type { SecretSource, UiSettingsPayload, UiSettingsUpdate } from '../shared/types.js';
 
 // Load .env.local first (overrides .env), then .env
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
@@ -52,6 +52,11 @@ function parseOptionalInt(val: string | undefined): number | null {
   return Number.isInteger(n) ? n : null;
 }
 
+function cleanSecretInput(raw: string): string {
+  // Trim whitespace and accidental surrounding quotes pasted from .env files
+  return raw.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 function getSettingsFilePath(dataDir: string): string {
   return path.join(dataDir, 'settings.json');
 }
@@ -67,8 +72,11 @@ function readPersistedSettings(dataDir: string): PersistedSettings {
   }
 }
 
+// Only override .env.local if the saved override is actually non-empty
 function pickStr(override: unknown, envVal: string): string {
-  if (typeof override === 'string') return override.trim();
+  if (typeof override === 'string' && override.trim().length > 0) {
+    return override.trim();
+  }
   return envVal;
 }
 
@@ -78,7 +86,6 @@ function pickNum(override: unknown, envVal: number): number {
 }
 
 function pickOptInt(override: unknown, envVal: number | null): number | null {
-  if (override === null) return null;
   if (typeof override === 'number' && Number.isInteger(override)) return override;
   return envVal;
 }
@@ -93,12 +100,15 @@ export function loadConfig(): AppConfig {
     port: parseNumber(process.env.SERVER_PORT ?? process.env.PORT, defaultPort),
     isProduction,
     dataDir,
-    tibberAccessToken: pickStr(saved.tibberAccessToken, (process.env.TIBBER_ACCESS_TOKEN ?? '').trim()),
+    tibberAccessToken: pickStr(
+      saved.tibberAccessToken,
+      cleanSecretInput(process.env.TIBBER_ACCESS_TOKEN ?? ''),
+    ),
     tibberHomeId: pickStr(saved.tibberHomeId, (process.env.TIBBER_HOME_ID ?? '').trim()),
     tibberClientId: pickStr(saved.tibberClientId, (process.env.TIBBER_CLIENT_ID ?? '').trim()),
     tibberClientSecret: pickStr(
       saved.tibberClientSecret,
-      (process.env.TIBBER_CLIENT_SECRET ?? '').trim(),
+      cleanSecretInput(process.env.TIBBER_CLIENT_SECRET ?? ''),
     ),
     tibberRedirectUri: pickStr(
       saved.tibberRedirectUri,
@@ -107,7 +117,7 @@ export function loadConfig(): AppConfig {
     tibberAppEmail: pickStr(saved.tibberAppEmail, (process.env.TIBBER_APP_EMAIL ?? '').trim()),
     tibberAppPassword: pickStr(
       saved.tibberAppPassword,
-      (process.env.TIBBER_APP_PASSWORD ?? '').trim(),
+      cleanSecretInput(process.env.TIBBER_APP_PASSWORD ?? ''),
     ),
     mainFuseAmps: pickNum(saved.mainFuseAmps, parseNumber(process.env.HOME_MAIN_FUSE_AMPS, 20)),
     nibeModbusHost: pickStr(saved.nibeModbusHost, (process.env.NIBE_MODBUS_HOST ?? '').trim()),
@@ -127,7 +137,7 @@ export function loadConfig(): AppConfig {
     myUplinkClientId: pickStr(saved.myUplinkClientId, (process.env.MYUPLINK_CLIENT_ID ?? '').trim()),
     myUplinkClientSecret: pickStr(
       saved.myUplinkClientSecret,
-      (process.env.MYUPLINK_CLIENT_SECRET ?? '').trim(),
+      cleanSecretInput(process.env.MYUPLINK_CLIENT_SECRET ?? ''),
     ),
     myUplinkRedirectUri: pickStr(
       saved.myUplinkRedirectUri,
@@ -156,7 +166,7 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
   const existing = readPersistedSettings(dataDir);
   const next: PersistedSettings = { ...existing };
 
-  // Write-only secrets: empty string keeps existing; explicit non-empty updates; null clears override
+  // Write-only secrets: empty string keeps existing; explicit non-empty updates; null reverts to .env.local
   const secretKeys = [
     'tibberAccessToken',
     'tibberClientSecret',
@@ -168,12 +178,15 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
     const val = update[key];
     if (val === null) {
       delete next[key];
-    } else if (typeof val === 'string' && val.trim().length > 0) {
-      next[key] = val.trim();
+    } else if (typeof val === 'string') {
+      const cleaned = cleanSecretInput(val);
+      if (cleaned.length > 0) {
+        next[key] = cleaned;
+      }
     }
   }
 
-  // Plain string fields
+  // Plain string fields: empty string clears override (so .env.local is never accidentally wiped)
   const stringKeys = [
     'tibberHomeId',
     'tibberClientId',
@@ -189,7 +202,12 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
   for (const key of stringKeys) {
     const val = update[key];
     if (typeof val === 'string') {
-      next[key] = val.trim();
+      const trimmed = val.trim();
+      if (trimmed.length > 0) {
+        next[key] = trimmed;
+      } else {
+        delete next[key];
+      }
     }
   }
 
@@ -217,7 +235,7 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
   for (const key of optIntKeys) {
     const val = update[key];
     if (val === null) {
-      next[key] = null;
+      delete next[key];
     } else if (typeof val === 'number' && Number.isInteger(val)) {
       next[key] = val;
     }
@@ -230,12 +248,35 @@ export function saveConfigOverrides(dataDir: string, update: UiSettingsUpdate): 
   return loadConfig();
 }
 
+function getSecretSource(savedVal: unknown, envVal: string | undefined): SecretSource {
+  if (typeof savedVal === 'string' && savedVal.trim().length > 0) return 'settings';
+  if (envVal && envVal.trim().length > 0) return 'env';
+  return 'none';
+}
+
 export function getSanitizedConfigForUi(config: AppConfig): UiSettingsPayload {
+  const saved = readPersistedSettings(config.dataDir);
   return {
     hasTibberAccessToken: Boolean(config.tibberAccessToken),
+    tibberAccessTokenSource: getSecretSource(
+      saved.tibberAccessToken,
+      process.env.TIBBER_ACCESS_TOKEN,
+    ),
     hasTibberClientSecret: Boolean(config.tibberClientSecret),
+    tibberClientSecretSource: getSecretSource(
+      saved.tibberClientSecret,
+      process.env.TIBBER_CLIENT_SECRET,
+    ),
     hasTibberAppPassword: Boolean(config.tibberAppPassword),
+    tibberAppPasswordSource: getSecretSource(
+      saved.tibberAppPassword,
+      process.env.TIBBER_APP_PASSWORD,
+    ),
     hasMyUplinkClientSecret: Boolean(config.myUplinkClientSecret),
+    myUplinkClientSecretSource: getSecretSource(
+      saved.myUplinkClientSecret,
+      process.env.MYUPLINK_CLIENT_SECRET,
+    ),
     tibberHomeId: config.tibberHomeId,
     tibberClientId: config.tibberClientId,
     tibberRedirectUri: config.tibberRedirectUri,

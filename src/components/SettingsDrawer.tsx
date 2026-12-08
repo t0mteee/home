@@ -1,6 +1,20 @@
-import { CheckCircle2, KeyRound, Link2, Save, SlidersHorizontal, Unlink, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  KeyRound,
+  Link2,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+  Unlink,
+  X,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { IntegrationStatus, UiSettingsPayload, UiSettingsUpdate } from '../../shared/types';
+import type {
+  IntegrationStatus,
+  SecretSource,
+  UiSettingsPayload,
+  UiSettingsUpdate,
+} from '../../shared/types';
 import type { PriceUnitMode } from '../utils/format';
 
 export interface SolarSettings {
@@ -28,6 +42,35 @@ interface SettingsDrawerProps {
 }
 
 type DrawerTab = 'general' | 'keys';
+
+function SecretBadge({
+  source,
+  onRevert,
+}: {
+  source?: SecretSource;
+  onRevert?: () => void;
+}) {
+  if (!source || source === 'none') return null;
+  if (source === 'settings') {
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <em className="saved-pill">Sparad i panel</em>
+        {onRevert && (
+          <button
+            type="button"
+            className="revert-link"
+            onClick={onRevert}
+            title="Ta bort sparad överskrivning och fall tillbaka på .env.local"
+          >
+            <RotateCcw size={11} />
+            Återställ
+          </button>
+        )}
+      </span>
+    );
+  }
+  return <em className="saved-pill">Från .env.local</em>;
+}
 
 export function SettingsDrawer({
   open,
@@ -92,7 +135,6 @@ export function SettingsDrawer({
         setSolarLat(String(data.solarLat));
         setSolarLon(String(data.solarLon));
         setGrowattGrottUrl(data.growattGrottUrl);
-        // Always clear secret inputs on fresh load
         setTibberAccessToken('');
         setTibberClientSecret('');
         setTibberAppPassword('');
@@ -106,11 +148,40 @@ export function SettingsDrawer({
 
   if (!open) return null;
 
-  const handleSaveKeys = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const persistUpdate = async (payload: UiSettingsUpdate, successMsg: string) => {
     setSavingKeys(true);
     setSaveFeedback(null);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json()) as {
+        ok: boolean;
+        settings?: UiSettingsPayload;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setSaveFeedback({ tone: 'warn', text: json.error || 'Kunde inte spara inställningar.' });
+      } else {
+        if (json.settings) setServerSettings(json.settings);
+        setTibberAccessToken('');
+        setTibberClientSecret('');
+        setTibberAppPassword('');
+        setMyUplinkClientSecret('');
+        setSaveFeedback({ tone: 'good', text: successMsg });
+        onSettingsSaved();
+      }
+    } catch {
+      setSaveFeedback({ tone: 'warn', text: 'Nätverksfel vid sparning.' });
+    } finally {
+      setSavingKeys(false);
+    }
+  };
 
+  const handleSaveKeys = async (e: React.FormEvent) => {
+    e.preventDefault();
     const payload: UiSettingsUpdate = {
       tibberHomeId,
       tibberClientId,
@@ -132,36 +203,20 @@ export function SettingsDrawer({
     if (tibberAppPassword.trim()) payload.tibberAppPassword = tibberAppPassword.trim();
     if (myUplinkClientSecret.trim()) payload.myUplinkClientSecret = myUplinkClientSecret.trim();
 
-    try {
-      const res = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        settings?: UiSettingsPayload;
-        error?: string;
-      };
-      if (!res.ok || !json.ok) {
-        setSaveFeedback({ tone: 'warn', text: json.error || 'Kunde inte spara inställningar.' });
-      } else {
-        if (json.settings) setServerSettings(json.settings);
-        setTibberAccessToken('');
-        setTibberClientSecret('');
-        setTibberAppPassword('');
-        setMyUplinkClientSecret('');
-        setSaveFeedback({
-          tone: 'good',
-          text: 'Sparat i .data/settings.json och aktiverat direkt — ingen omstart krävs!',
-        });
-        onSettingsSaved();
-      }
-    } catch {
-      setSaveFeedback({ tone: 'warn', text: 'Nätverksfel vid sparning.' });
-    } finally {
-      setSavingKeys(false);
-    }
+    await persistUpdate(
+      payload,
+      'Sparat i .data/settings.json och aktiverat direkt — ingen omstart krävs!',
+    );
+  };
+
+  const handleRevertSecret = async (
+    key: 'tibberAccessToken' | 'tibberClientSecret' | 'tibberAppPassword' | 'myUplinkClientSecret',
+    label: string,
+  ) => {
+    await persistUpdate(
+      { [key]: null },
+      `${label} återställd (använder nu värdet i .env.local om det finns).`,
+    );
   };
 
   return (
@@ -451,12 +506,12 @@ export function SettingsDrawer({
         )}
 
         {tab === 'keys' && (
-          <form className="keys-form" onSubmit={handleSaveKeys}>
+          <form className="keys-form" autoComplete="off" onSubmit={handleSaveKeys}>
             <div className="subtle-hint" style={{ marginTop: -4 }}>
               <span>
-                Sparade värden lagras bara lokalt på din server i <code>.data/settings.json</code>{' '}
-                (laddas aldrig upp till GitHub). Lösenord och nycklar som redan finns i{' '}
-                <code>.env.local</code> ligger kvar om du lämnar fälten tomma.
+                Sparade värden lagras lokalt i <code>.data/settings.json</code>. Lämna ett fält tomt
+                för att behålla värdet i <code>.env.local</code> — fälten använder inte
+                webbläsarens lösenords-autofyll så nycklar inte skrivs över av misstag.
               </span>
             </div>
 
@@ -476,8 +531,12 @@ export function SettingsDrawer({
                 <input
                   id="input-tibber-app-email"
                   className="field-input-full"
-                  type="email"
+                  type="text"
+                  inputMode="email"
                   autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                   placeholder="din@epost.se"
                   value={tibberAppEmail}
                   onChange={(e) => setTibberAppEmail(e.target.value)}
@@ -485,19 +544,23 @@ export function SettingsDrawer({
               </label>
               <label className="stack-field">
                 <span>
-                  Tibber App Lösenord{' '}
-                  {serverSettings?.hasTibberAppPassword && (
-                    <em className="saved-pill">Sparat</em>
-                  )}
+                  Tibber App Lösenord
+                  <SecretBadge
+                    source={serverSettings?.tibberAppPasswordSource}
+                    onRevert={() => handleRevertSecret('tibberAppPassword', 'Tibber App Lösenord')}
+                  />
                 </span>
                 <input
                   id="input-tibber-app-password"
-                  className="field-input-full"
-                  type="password"
-                  autoComplete="new-password"
+                  className="field-input-full masked-secret"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                   placeholder={
                     serverSettings?.hasTibberAppPassword
-                      ? '•••••••• (lämna tomt för att behålla)'
+                      ? 'Sparat (lämna tomt för att behålla)'
                       : 'Lösenord till Tibber-appen'
                   }
                   value={tibberAppPassword}
@@ -515,6 +578,8 @@ export function SettingsDrawer({
                   className="field-input-full"
                   type="text"
                   autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
                   placeholder="Klistra in Client ID"
                   value={myUplinkClientId}
                   onChange={(e) => setMyUplinkClientId(e.target.value)}
@@ -522,19 +587,25 @@ export function SettingsDrawer({
               </label>
               <label className="stack-field">
                 <span>
-                  myUplink Client Secret{' '}
-                  {serverSettings?.hasMyUplinkClientSecret && (
-                    <em className="saved-pill">Sparad</em>
-                  )}
+                  myUplink Client Secret
+                  <SecretBadge
+                    source={serverSettings?.myUplinkClientSecretSource}
+                    onRevert={() =>
+                      handleRevertSecret('myUplinkClientSecret', 'myUplink Client Secret')
+                    }
+                  />
                 </span>
                 <input
                   id="input-myuplink-secret"
-                  className="field-input-full"
-                  type="password"
-                  autoComplete="new-password"
+                  className="field-input-full masked-secret"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                   placeholder={
                     serverSettings?.hasMyUplinkClientSecret
-                      ? '•••••••• (lämna tomt för att behålla)'
+                      ? 'Sparad (lämna tomt för att behålla)'
                       : 'Klistra in Client Secret'
                   }
                   value={myUplinkClientSecret}
@@ -546,6 +617,7 @@ export function SettingsDrawer({
                 <input
                   className="field-input-full"
                   type="text"
+                  autoComplete="off"
                   value={myUplinkRedirectUri}
                   onChange={(e) => setMyUplinkRedirectUri(e.target.value)}
                 />
@@ -571,6 +643,7 @@ export function SettingsDrawer({
                     id="input-nibe-host"
                     className="field-input-full"
                     type="text"
+                    autoComplete="off"
                     placeholder="192.168.1.xxx"
                     value={nibeModbusHost}
                     onChange={(e) => setNibeModbusHost(e.target.value)}
@@ -602,19 +675,25 @@ export function SettingsDrawer({
               <h3>Tibber GraphQL &amp; Data API</h3>
               <label className="stack-field">
                 <span>
-                  Tibber Personal Access Token{' '}
-                  {serverSettings?.hasTibberAccessToken && (
-                    <em className="saved-pill">Sparad</em>
-                  )}
+                  Tibber Personal Access Token
+                  <SecretBadge
+                    source={serverSettings?.tibberAccessTokenSource}
+                    onRevert={() =>
+                      handleRevertSecret('tibberAccessToken', 'Tibber Personal Access Token')
+                    }
+                  />
                 </span>
                 <input
                   id="input-tibber-token"
-                  className="field-input-full"
-                  type="password"
-                  autoComplete="new-password"
+                  className="field-input-full masked-secret"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                   placeholder={
                     serverSettings?.hasTibberAccessToken
-                      ? '•••••••• (lämna tomt för att behålla)'
+                      ? 'Sparad (lämna tomt för att behålla)'
                       : 'Klistra in Tibber Access Token'
                   }
                   value={tibberAccessToken}
@@ -626,6 +705,7 @@ export function SettingsDrawer({
                 <input
                   className="field-input-full"
                   type="text"
+                  autoComplete="off"
                   placeholder="Lämnas tomt om du har 1 hem"
                   value={tibberHomeId}
                   onChange={(e) => setTibberHomeId(e.target.value)}
@@ -636,24 +716,31 @@ export function SettingsDrawer({
                 <input
                   className="field-input-full"
                   type="text"
+                  autoComplete="off"
                   value={tibberClientId}
                   onChange={(e) => setTibberClientId(e.target.value)}
                 />
               </label>
               <label className="stack-field">
                 <span>
-                  Tibber Data API Client Secret{' '}
-                  {serverSettings?.hasTibberClientSecret && (
-                    <em className="saved-pill">Sparad</em>
-                  )}
+                  Tibber Data API Client Secret
+                  <SecretBadge
+                    source={serverSettings?.tibberClientSecretSource}
+                    onRevert={() =>
+                      handleRevertSecret('tibberClientSecret', 'Tibber Data API Client Secret')
+                    }
+                  />
                 </span>
                 <input
-                  className="field-input-full"
-                  type="password"
-                  autoComplete="new-password"
+                  className="field-input-full masked-secret"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                   placeholder={
                     serverSettings?.hasTibberClientSecret
-                      ? '•••••••• (lämna tomt för att behålla)'
+                      ? 'Sparad (lämna tomt för att behålla)'
                       : 'Client Secret'
                   }
                   value={tibberClientSecret}
@@ -665,6 +752,7 @@ export function SettingsDrawer({
                 <input
                   className="field-input-full"
                   type="text"
+                  autoComplete="off"
                   value={tibberRedirectUri}
                   onChange={(e) => setTibberRedirectUri(e.target.value)}
                 />
@@ -709,6 +797,7 @@ export function SettingsDrawer({
                 <input
                   className="field-input-full"
                   type="text"
+                  autoComplete="off"
                   placeholder="t.ex. http://192.168.1.29:5782"
                   value={growattGrottUrl}
                   onChange={(e) => setGrowattGrottUrl(e.target.value)}
@@ -722,7 +811,7 @@ export function SettingsDrawer({
                 type="submit"
                 className="icon-btn is-primary"
                 style={{ width: '100%', justifyContent: 'center', height: 40 }}
-                disabled={savingKeys || loadingKeys}
+                disabled={savingKeys || loadingKeys || !serverSettings}
               >
                 <Save size={15} />
                 {savingKeys ? 'Sparar…' : 'Spara & tillämpa direkt'}

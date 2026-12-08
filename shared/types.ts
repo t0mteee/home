@@ -298,12 +298,18 @@ export interface DashboardSnapshot {
   devices: ConnectedDevice[];
 }
 
+export type SecretSource = 'settings' | 'env' | 'none';
+
 export interface UiSettingsPayload {
-  // Secret presence indicators (raw secrets are never returned over HTTP)
+  // Secret presence & origin indicators (raw secrets are never returned over HTTP)
   hasTibberAccessToken: boolean;
+  tibberAccessTokenSource: SecretSource;
   hasTibberClientSecret: boolean;
+  tibberClientSecretSource: SecretSource;
   hasTibberAppPassword: boolean;
+  tibberAppPasswordSource: SecretSource;
   hasMyUplinkClientSecret: boolean;
+  myUplinkClientSecretSource: SecretSource;
 
   // Editable non-secret fields
   tibberHomeId: string;
