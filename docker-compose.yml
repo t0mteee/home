@@ -4,12 +4,12 @@ services:
     container_name: home-energy-panel
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${PORT:-3050}:3000"
     env_file:
       - .env.local
     environment:
       - NODE_ENV=production
-      - PORT=3000
+      - SERVER_PORT=3000
       - TZ=Europe/Stockholm
     volumes:
       - ./.data:/app/.data

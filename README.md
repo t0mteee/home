@@ -24,7 +24,7 @@ cp .env.example .env.local
 Öppna `.env.local` och klistra in dina nycklar:
 - `TIBBER_ACCESS_TOKEN` — Personal Access Token från [developer.tibber.com/settings/access-token](https://developer.tibber.com/settings/access-token)
 - `TIBBER_CLIENT_ID` & `TIBBER_CLIENT_SECRET` — från [data-api.tibber.com/clients/manage](https://data-api.tibber.com/clients/manage)
-- `TIBBER_REDIRECT_URI` — sätt till `http://192.168.1.29:3000/api/auth/tibber/callback` (eller `http://localhost:3000/api/auth/tibber/callback` om du loggar in direkt på hemmadatorn; du kan lägga till båda i Tibbers Client Management!).
+- `TIBBER_REDIRECT_URI` — sätt till `http://192.168.1.29:3050/api/auth/tibber/callback` (och lägg till den som Redirect URI i Tibbers Client Management; vill du använda en annan port ändrar du bara `PORT` i `.env.local`).
 
 ### 2. Starta med Node.js (snabbast)
 ```bash
@@ -32,12 +32,13 @@ npm install
 npm run build
 npm start
 ```
-Öppna sedan `http://192.168.1.29:3000` (eller `http://localhost:3000`) och klicka på **Koppla Tibber Data API** i NIBE-kortet en gång så sparas refresh-token säkert i `.data/tibber-oauth.json`.
+Öppna sedan `http://192.168.1.29:3050` (eller `http://localhost:3050`) och klicka på **Koppla Tibber Data API** i NIBE-kortet en gång så sparas refresh-token säkert i `.data/tibber-oauth.json`.
 
 ### Alternativ: Kör med Docker (startar automatiskt vid omstart)
 ```bash
 docker compose up -d --build
 ```
+*(Använder port `3050` som standard, eller valfri port via `PORT=8080 docker compose up -d`.)*
 
 ---
 

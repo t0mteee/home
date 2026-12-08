@@ -29,7 +29,7 @@ function parseNumber(val: string | undefined, fallback: number): number {
 
 export function loadConfig(): AppConfig {
   const isProduction = process.env.NODE_ENV === 'production';
-  const defaultPort = isProduction ? 3000 : 3001;
+  const defaultPort = isProduction ? 3050 : 3001;
 
   return {
     port: parseNumber(process.env.SERVER_PORT ?? process.env.PORT, defaultPort),
@@ -40,7 +40,7 @@ export function loadConfig(): AppConfig {
     tibberClientId: (process.env.TIBBER_CLIENT_ID ?? '').trim(),
     tibberClientSecret: (process.env.TIBBER_CLIENT_SECRET ?? '').trim(),
     tibberRedirectUri: (
-      process.env.TIBBER_REDIRECT_URI ?? 'http://localhost:3000/api/auth/tibber/callback'
+      process.env.TIBBER_REDIRECT_URI ?? 'http://localhost:3050/api/auth/tibber/callback'
     ).trim(),
     mainFuseAmps: parseNumber(process.env.HOME_MAIN_FUSE_AMPS, 20),
     peakTargetKw: parseNumber(process.env.HOME_PEAK_TARGET_KW, 5.0),
