@@ -15,16 +15,28 @@ export interface AppConfig {
   tibberClientSecret: string;
   tibberRedirectUri: string;
   mainFuseAmps: number;
-  peakTargetKw: number;
   nibeModbusHost: string;
   nibeModbusPort: number;
   nibeModbusUnitId: number;
+  nibeModbusHumidityRegister: number | null;
+  solarLat: number;
+  solarLon: number;
+  solarLocationLabel: string;
+  solarKwp: number;
+  solarTilt: number;
+  solarAzimuth: number;
 }
 
 function parseNumber(val: string | undefined, fallback: number): number {
-  if (!val) return fallback;
+  if (val == null || val.trim() === '') return fallback;
   const parsed = Number(val);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function parseOptionalInt(val: string | undefined): number | null {
+  if (!val || !val.trim()) return null;
+  const n = Number(val);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 export function loadConfig(): AppConfig {
@@ -43,9 +55,17 @@ export function loadConfig(): AppConfig {
       process.env.TIBBER_REDIRECT_URI ?? 'http://localhost:3050/api/auth/tibber/callback'
     ).trim(),
     mainFuseAmps: parseNumber(process.env.HOME_MAIN_FUSE_AMPS, 20),
-    peakTargetKw: parseNumber(process.env.HOME_PEAK_TARGET_KW, 5.0),
     nibeModbusHost: (process.env.NIBE_MODBUS_HOST ?? '').trim(),
     nibeModbusPort: parseNumber(process.env.NIBE_MODBUS_PORT, 502),
     nibeModbusUnitId: parseNumber(process.env.NIBE_MODBUS_UNIT_ID, 1),
+    nibeModbusHumidityRegister: parseOptionalInt(process.env.NIBE_MODBUS_HUMIDITY_REG),
+    // Default coordinates (central Sweden) + 4.0 kWp matching Growatt MOD 4000TL3-XH; override in .env.local
+    solarLat: parseNumber(process.env.SOLAR_LAT, 59.33),
+    solarLon: parseNumber(process.env.SOLAR_LON, 18.07),
+    solarLocationLabel: (process.env.SOLAR_LOCATION_LABEL ?? 'Sverige').trim(),
+    solarKwp: parseNumber(process.env.SOLAR_KWP, 4.0),
+    solarTilt: parseNumber(process.env.SOLAR_TILT, 30),
+    // Open-Meteo azimuth: 0 = South, -90 = East, 90 = West
+    solarAzimuth: parseNumber(process.env.SOLAR_AZIMUTH, 0),
   };
 }

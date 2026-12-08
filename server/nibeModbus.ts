@@ -1,20 +1,21 @@
 import net from 'node:net';
 import type { NibeTelemetry } from '../shared/types.js';
 
-interface ModbusConfig {
+export interface ModbusConfig {
   host: string;
   port: number;
   unitId: number;
+  humidityRegister?: number | null;
 }
 
 interface RegisterDef {
   address: number;
-  fc: 3 | 4; // 3 = Holding Register, 4 = Input Register
+  fc: 3 | 4; // 3 = Holding Register (R/W), 4 = Input Register (R)
   scale: number;
   signed: boolean;
 }
 
-// Verified NIBE S-series (S735 / S1155 / S1255) Modbus TCP register addresses
+// Verified NIBE S-series (S735 / S1155 / S1255) Modbus TCP register map
 const REGISTERS: Record<string, RegisterDef> = {
   outdoorTemp: { address: 1, fc: 4, scale: 10, signed: true }, // BT1
   supplyTemp: { address: 5, fc: 4, scale: 10, signed: true }, // BT2
@@ -23,10 +24,16 @@ const REGISTERS: Record<string, RegisterDef> = {
   hotWaterCharging: { address: 9, fc: 4, scale: 10, signed: true }, // BT6
   roomTemp: { address: 26, fc: 4, scale: 10, signed: true }, // BT50
   degreeMinutes: { address: 11, fc: 3, scale: 10, signed: true }, // DM
+  heatingCurve: { address: 26, fc: 3, scale: 1, signed: true }, // Heating curve
+  curveOffset: { address: 30, fc: 3, scale: 1, signed: true }, // Curve offset (-10..+10)
+  moreHotWater: { address: 697, fc: 3, scale: 1, signed: false }, // 0=Off, 3=3h, 6=6h, 12=12h, 24=24h
   priority: { address: 1028, fc: 4, scale: 1, signed: false }, // 10=Off, 20=HW, 30=Heat, 40=Pool, 60=Cool
-  compressorHz: { address: 1046, fc: 4, scale: 1, signed: false },
-  electricalAdditionKw: { address: 1027, fc: 4, scale: 100, signed: false },
+  compressorHz: { address: 1046, fc: 4, scale: 10, signed: false }, // Inverter frequency (Hz * 10)
+  electricalAdditionKw: { address: 1027, fc: 4, scale: 100, signed: false }, // kW * 100
 };
+
+// Candidate humidity registers on NIBE S-series accessories (AZ30/AZ33 / THS / RMU)
+const CANDIDATE_HUMIDITY_REGS = [2221, 2222, 2219, 2220];
 
 const PRIORITY_LABELS: Record<number, string> = {
   10: 'Viloläge',
@@ -38,25 +45,25 @@ const PRIORITY_LABELS: Record<number, string> = {
 
 let txCounter = 1;
 let cachedNibe: { data: NibeTelemetry; fetchedAt: number } | null = null;
-const CACHE_MS = 15_000;
+const CACHE_MS = 12_000;
 
 function readSingleRegister(
   socket: net.Socket,
   unitId: number,
   fc: 3 | 4,
   address: number,
-  timeoutMs = 1200,
+  timeoutMs = 1100,
 ): Promise<number | null> {
   return new Promise((resolve) => {
     const txId = (txCounter = (txCounter % 65000) + 1);
     const req = Buffer.alloc(12);
-    req.writeUInt16BE(txId, 0); // Transaction ID
-    req.writeUInt16BE(0, 2); // Protocol ID (Modbus)
-    req.writeUInt16BE(6, 4); // Length
-    req.writeUInt8(unitId, 6); // Unit ID
-    req.writeUInt8(fc, 7); // Function code (0x03 or 0x04)
-    req.writeUInt16BE(address, 8); // Start address
-    req.writeUInt16BE(1, 10); // Quantity = 1 register
+    req.writeUInt16BE(txId, 0);
+    req.writeUInt16BE(0, 2);
+    req.writeUInt16BE(6, 4);
+    req.writeUInt8(unitId, 6);
+    req.writeUInt8(fc, 7);
+    req.writeUInt16BE(address, 8);
+    req.writeUInt16BE(1, 10);
 
     let settled = false;
     const done = (val: number | null) => {
@@ -71,11 +78,9 @@ function readSingleRegister(
 
     const onData = (buf: Buffer) => {
       if (buf.length < 9) return;
-      const respTxId = buf.readUInt16BE(0);
-      if (respTxId !== txId) return;
+      if (buf.readUInt16BE(0) !== txId) return;
       const respFc = buf.readUInt8(7);
       if (respFc & 0x80) {
-        // Modbus exception (e.g. sensor not installed on this unit)
         done(null);
         return;
       }
@@ -91,12 +96,71 @@ function readSingleRegister(
   });
 }
 
+function writeSingleHoldingRegister(
+  socket: net.Socket,
+  unitId: number,
+  address: number,
+  value: number,
+  timeoutMs = 1800,
+): Promise<{ ok: boolean; exceptionCode?: number }> {
+  return new Promise((resolve) => {
+    const txId = (txCounter = (txCounter % 65000) + 1);
+    // Use FC06 (Write Single Register)
+    const unsignedVal = value < 0 ? 0x10000 + value : value;
+    const req = Buffer.alloc(12);
+    req.writeUInt16BE(txId, 0);
+    req.writeUInt16BE(0, 2);
+    req.writeUInt16BE(6, 4);
+    req.writeUInt8(unitId, 6);
+    req.writeUInt8(6, 7); // FC06
+    req.writeUInt16BE(address, 8);
+    req.writeUInt16BE(unsignedVal & 0xffff, 10);
+
+    let settled = false;
+    const done = (res: { ok: boolean; exceptionCode?: number }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.off('data', onData);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => done({ ok: false }), timeoutMs);
+
+    const onData = (buf: Buffer) => {
+      if (buf.length < 9) return;
+      if (buf.readUInt16BE(0) !== txId) return;
+      const respFc = buf.readUInt8(7);
+      if (respFc & 0x80) {
+        done({ ok: false, exceptionCode: buf.readUInt8(8) });
+        return;
+      }
+      done({ ok: true });
+    };
+
+    socket.on('data', onData);
+    socket.write(req);
+  });
+}
+
 function decodeValue(raw: number | null, def: RegisterDef): number | null {
   if (raw === null) return null;
-  // NIBE uses 0x8000 (-32768) to denote missing/disconnected sensor
   if (def.signed && raw === 0x8000) return null;
   const signedVal = def.signed && raw > 0x7fff ? raw - 0x10000 : raw;
   return Number((signedVal / def.scale).toFixed(2));
+}
+
+function decodeHumidity(raw: number | null): number | null {
+  if (raw === null || raw === 0x8000 || raw === 0xffff) return null;
+  // NIBE reports humidity either as RH * 10 (e.g. 425 -> 42.5%) or RH * 1 (e.g. 42 -> 42%)
+  if (raw >= 50 && raw <= 1000) {
+    const val = Number((raw / 10).toFixed(1));
+    if (val >= 5 && val <= 100) return val;
+  }
+  if (raw >= 10 && raw <= 100) {
+    return raw;
+  }
+  return null;
 }
 
 export async function readNibeModbus(
@@ -109,25 +173,31 @@ export async function readNibeModbus(
 
   return new Promise((resolve) => {
     const socket = new net.Socket();
-    socket.setTimeout(2500);
+    socket.setTimeout(3000);
 
     const fail = (message: string) => {
       socket.destroy();
       const errResult: NibeTelemetry = {
         source: 'nibe_modbus',
         connected: false,
+        writable: false,
         name: 'NIBE S735-4',
         model: `Modbus TCP (${cfg.host}:${cfg.port})`,
         outdoorTemp: null,
         indoorTemp: null,
+        indoorHumidity: null,
         targetTemp: null,
         hotWaterTemp: null,
         hotWaterChargingTemp: null,
         supplyTemp: null,
         returnTemp: null,
+        deltaT: null,
         compressorHz: null,
         electricalAdditionKw: null,
         degreeMinutes: null,
+        heatingCurve: null,
+        curveOffset: null,
+        moreHotWaterHours: null,
         operatingMode: null,
         lastUpdated: null,
         error: message,
@@ -147,24 +217,62 @@ export async function readNibeModbus(
           values[key] = decodeValue(raw, def);
         }
 
+        // Probe humidity register (explicit env var first, then standard NIBE accessory registers)
+        let indoorHumidity: number | null = null;
+        const regsToTry = cfg.humidityRegister
+          ? [cfg.humidityRegister, ...CANDIDATE_HUMIDITY_REGS]
+          : CANDIDATE_HUMIDITY_REGS;
+
+        for (const reg of regsToTry) {
+          const rawHum = await readSingleRegister(socket, cfg.unitId, 4, reg, 700);
+          const decoded = decodeHumidity(rawHum);
+          if (decoded !== null) {
+            indoorHumidity = decoded;
+            break;
+          }
+        }
+
         socket.end();
 
         const prioCode = values.priority != null ? Math.round(values.priority) : null;
+        const supply = values.supplyTemp;
+        const ret = values.returnTemp;
+        const deltaT =
+          supply != null && ret != null ? Number((supply - ret).toFixed(1)) : null;
+
+        // Sanity check curve offset (if NIBE firmware uses x10 scaling, e.g. -20..+20 vs -10..+10)
+        let curveOffset = values.curveOffset;
+        if (curveOffset != null && Math.abs(curveOffset) > 15) {
+          curveOffset = Number((curveOffset / 10).toFixed(1));
+        }
+
         const result: NibeTelemetry = {
           source: 'nibe_modbus',
           connected: true,
+          writable: true,
           name: 'NIBE S735-4',
           model: `Lokal Modbus TCP (${cfg.host})`,
           outdoorTemp: values.outdoorTemp,
           indoorTemp: values.roomTemp,
+          indoorHumidity,
           targetTemp: null,
           hotWaterTemp: values.hotWaterTop,
           hotWaterChargingTemp: values.hotWaterCharging,
-          supplyTemp: values.supplyTemp,
-          returnTemp: values.returnTemp,
+          supplyTemp: supply,
+          returnTemp: ret,
+          deltaT,
           compressorHz: values.compressorHz,
           electricalAdditionKw: values.electricalAdditionKw,
           degreeMinutes: values.degreeMinutes,
+          heatingCurve:
+            values.heatingCurve != null && values.heatingCurve >= 0 && values.heatingCurve <= 15
+              ? Math.round(values.heatingCurve)
+              : null,
+          curveOffset: curveOffset != null && Math.abs(curveOffset) <= 15 ? curveOffset : null,
+          moreHotWaterHours:
+            values.moreHotWater != null && values.moreHotWater >= 0 && values.moreHotWater <= 48
+              ? Math.round(values.moreHotWater)
+              : null,
           operatingMode: prioCode != null ? (PRIORITY_LABELS[prioCode] ?? `Kod ${prioCode}`) : 'Aktiv',
           lastUpdated: new Date().toISOString(),
         };
@@ -173,6 +281,49 @@ export async function readNibeModbus(
         resolve(result);
       } catch (err) {
         fail(err instanceof Error ? err.message : 'Modbus läsfel');
+      }
+    });
+  });
+}
+
+export async function writeNibeControl(
+  cfg: ModbusConfig,
+  command: { type: 'hot_water'; hours: number } | { type: 'curve_offset'; offset: number },
+): Promise<{ ok: boolean; error?: string }> {
+  const address = command.type === 'hot_water' ? 697 : 30;
+  const rawValue =
+    command.type === 'hot_water'
+      ? Math.max(0, Math.min(24, Math.round(command.hours)))
+      : Math.max(-10, Math.min(10, Math.round(command.offset)));
+
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    socket.setTimeout(3000);
+
+    const fail = (error: string) => {
+      socket.destroy();
+      resolve({ ok: false, error });
+    };
+
+    socket.once('error', (err) => fail(`Kunde inte ansluta till NIBE: ${err.message}`));
+    socket.once('timeout', () => fail('Timeout vid skrivning till NIBE Modbus'));
+
+    socket.connect(cfg.port, cfg.host, async () => {
+      try {
+        const res = await writeSingleHoldingRegister(socket, cfg.unitId, address, rawValue);
+        socket.end();
+        cachedNibe = null; // Force fresh read next request
+        if (!res.ok) {
+          const hint =
+            res.exceptionCode === 2 || res.exceptionCode === 1 || res.exceptionCode === 4
+              ? 'Kontrollera i NIBE meny 7.5.9 att "Endast läsbar Modbus" är AV.'
+              : 'Pumpen nekade skrivningen (kontrollera meny 7.5.9 på din S735-4).';
+          resolve({ ok: false, error: hint });
+          return;
+        }
+        resolve({ ok: true });
+      } catch (err) {
+        fail(err instanceof Error ? err.message : 'Skrivfel mot NIBE Modbus');
       }
     });
   });

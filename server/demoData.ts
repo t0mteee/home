@@ -195,53 +195,98 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
   const nibe: NibeTelemetry = {
     source: 'demo',
     connected: true,
+    writable: true,
     name: 'NIBE S735-4',
     model: 'Frånluftsvärmepump (Demo)',
-    outdoorTemp: -2.4,
+    outdoorTemp: -0.9,
     indoorTemp: 21.3,
+    indoorHumidity: 41.5,
     targetTemp: 21.0,
-    hotWaterTemp: 51.8,
-    hotWaterChargingTemp: 49.2,
-    supplyTemp: 34.6,
-    returnTemp: 29.4,
-    compressorHz: 54,
+    hotWaterTemp: 52.8,
+    hotWaterChargingTemp: 49.6,
+    supplyTemp: 31.8,
+    returnTemp: 27.8,
+    deltaT: 4.0,
+    compressorHz: 95.0,
     electricalAdditionKw: 0,
-    degreeMinutes: -85,
+    degreeMinutes: -503,
+    heatingCurve: 5,
+    curveOffset: 0,
+    moreHotWaterHours: 0,
     operatingMode: 'Uppvärmning',
     lastUpdated: now.toISOString(),
   };
 
   const devices: ConnectedDevice[] = [
     {
-      id: 'demo-nibe-s735',
-      name: 'NIBE S735-4',
-      brand: 'NIBE',
-      model: 'S735-4 Frånluft',
-      category: 'heat_pump',
+      id: 'demo-zaptec',
+      name: 'Zaptec Go',
+      brand: 'Zaptec',
+      model: 'Go',
+      category: 'charger',
       source: 'demo',
       online: true,
       lastUpdated: now.toISOString(),
+      chargingStatus: 'Ej ansluten',
+      powerW: 0,
+      metrics: [{ label: 'Status', value: 'Ej ansluten' }],
+    },
+    {
+      id: 'demo-xpeng',
+      name: 'XPENG G6',
+      brand: 'XPENG',
+      model: 'G6',
+      category: 'vehicle',
+      source: 'demo',
+      online: true,
+      lastUpdated: now.toISOString(),
+      batteryPercent: 96,
+      rangeKm: 448,
+      chargingStatus: 'Ej ansluten',
       metrics: [
-        { label: 'Innetemp', value: '21,3', unit: '°C' },
-        { label: 'Varmvatten', value: '51,8', unit: '°C', tone: 'good' },
-        { label: 'Elpatron', value: 'Av', tone: 'good' },
+        { label: 'Batteri', value: '96', unit: '%', tone: 'good' },
+        { label: 'Räckvidd', value: '448', unit: 'km' },
       ],
     },
     {
-      id: 'demo-pulse',
-      name: 'Tibber Pulse',
-      brand: 'Tibber',
-      model: 'Pulse P1',
-      category: 'meter',
+      id: 'demo-growatt',
+      name: 'Growatt MOD 4000TL3-XH',
+      brand: 'Growatt',
+      model: 'MOD 4000TL3-XH',
+      category: 'inverter',
       source: 'demo',
       online: true,
       lastUpdated: now.toISOString(),
+      powerW: 640,
+      energyTodayKwh: 2.8,
+      chargingStatus: 'Producerar',
       metrics: [
-        { label: 'Effekt', value: `${(demoPower / 1000).toFixed(2)}`, unit: 'kW' },
-        { label: 'Signal', value: 'Aktiv', tone: 'good' },
+        { label: 'Produktion', value: '640', unit: 'W', tone: 'good' },
+        { label: 'Idag', value: '2,8', unit: 'kWh' },
       ],
     },
   ];
+
+  // Realistic winter Swedish solar forecast curve (09:00–14:30 daylight)
+  const solarHourly = [];
+  for (let dayOffset = 0; dayOffset < 2; dayOffset++) {
+    const base = new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset);
+    const scale = dayOffset === 0 ? 1.0 : 1.45;
+    for (let h = 0; h < 24; h++) {
+      const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, 0, 0);
+      const sunFactor = h >= 9 && h <= 15 ? Math.sin(((h - 8.5) / 6.5) * Math.PI) : 0;
+      const estimatedKw = Number(Math.max(0, sunFactor * 1.15 * scale).toFixed(2));
+      solarHourly.push({
+        time: `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+          dt.getDate(),
+        ).padStart(2, '0')}T${String(h).padStart(2, '0')}:00`,
+        estimatedKw,
+        cloudCover: dayOffset === 0 ? 55 : 22,
+        irradianceWm2: Math.round(estimatedKw * 320),
+        temperatureC: dayOffset === 0 ? -1.0 : -2.5,
+      });
+    }
+  }
 
   const latest = nextDemoLiveMeasurement();
 
@@ -283,12 +328,28 @@ export function getDemoSnapshot(mainFuseSize: number): DashboardSnapshot {
       monthTotalKwh: 326.4,
       monthTotalCost: 348.9,
       monthAvgUnitPrice: 1.07,
+      monthProductionKwh: 19.4,
     },
     live: {
       latest,
       history: [...demoHistory],
     },
     nibe,
+    solarForecast: {
+      configured: true,
+      locationLabel: 'Sverige (Demo)',
+      kwp: 4.0,
+      tilt: 30,
+      azimuth: 0,
+      currentCloudCover: 55,
+      currentWeatherTemp: -0.9,
+      todayEstimatedKwh: 4.2,
+      tomorrowEstimatedKwh: 6.1,
+      peakTodayKw: 1.15,
+      peakTodayTime: solarHourly[12].time,
+      hourly: solarHourly,
+      fetchedAt: now.toISOString(),
+    },
     devices,
   };
 }

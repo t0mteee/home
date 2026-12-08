@@ -4,7 +4,8 @@ import path from 'node:path';
 import type { ConnectedDevice, DashboardSnapshot, NibeTelemetry } from '../shared/types.js';
 import { loadConfig } from './config.js';
 import { getDemoSnapshot, nextDemoLiveMeasurement } from './demoData.js';
-import { readNibeModbus } from './nibeModbus.js';
+import { readNibeModbus, writeNibeControl } from './nibeModbus.js';
+import { fetchSolarForecast } from './solarForecast.js';
 import { TibberDataApiClient } from './tibberDataApi.js';
 import { clearTibberGraphqlCache, fetchTibberGraphqlOverview } from './tibberGraphql.js';
 import { TibberPulseManager } from './tibberLive.js';
@@ -18,7 +19,33 @@ app.use(express.json());
 
 let demoModeForced = !config.tibberAccessToken && !dataApiClient.isAuthenticated();
 
-async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapshot> {
+interface SolarOverrides {
+  lat?: number;
+  lon?: number;
+  kwp?: number;
+  tilt?: number;
+  azimuth?: number;
+}
+
+function parseSolarOverrides(query: express.Request['query']): SolarOverrides {
+  const num = (v: unknown): number | undefined => {
+    if (typeof v !== 'string' || !v.trim()) return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  return {
+    lat: num(query.lat),
+    lon: num(query.lon),
+    kwp: num(query.kwp),
+    tilt: num(query.tilt),
+    azimuth: num(query.azimuth),
+  };
+}
+
+async function buildLiveSnapshot(
+  forceRefresh = false,
+  solarOverrides: SolarOverrides = {},
+): Promise<DashboardSnapshot> {
   const warnings: string[] = [];
   let gqlData = null;
   let gqlConnected = false;
@@ -45,7 +72,9 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
       );
     }
   } else {
-    warnings.push('TIBBER_ACCESS_TOKEN saknas i .env.local (krävs för priser, historik & Tibber Pulse).');
+    warnings.push(
+      'TIBBER_ACCESS_TOKEN saknas i .env.local (krävs för priser, historik & Tibber Pulse).',
+    );
   }
 
   let dataApiDevices: ConnectedDevice[] = [];
@@ -65,29 +94,43 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
     }
   }
 
-  let modbusNibe: NibeTelemetry | null = null;
-  let nibeModbusConnected = false;
-  if (config.nibeModbusHost) {
-    modbusNibe = await readNibeModbus(
+  const [modbusNibe, solarForecast] = await Promise.all([
+    config.nibeModbusHost
+      ? readNibeModbus(
+          {
+            host: config.nibeModbusHost,
+            port: config.nibeModbusPort,
+            unitId: config.nibeModbusUnitId,
+            humidityRegister: config.nibeModbusHumidityRegister,
+          },
+          forceRefresh,
+        )
+      : Promise.resolve(null),
+    fetchSolarForecast(
       {
-        host: config.nibeModbusHost,
-        port: config.nibeModbusPort,
-        unitId: config.nibeModbusUnitId,
+        lat: solarOverrides.lat ?? config.solarLat,
+        lon: solarOverrides.lon ?? config.solarLon,
+        locationLabel: config.solarLocationLabel,
+        kwp: solarOverrides.kwp ?? config.solarKwp,
+        tilt: solarOverrides.tilt ?? config.solarTilt,
+        azimuth: solarOverrides.azimuth ?? config.solarAzimuth,
       },
       forceRefresh,
-    );
-    nibeModbusConnected = modbusNibe.connected;
-    if (!modbusNibe.connected && modbusNibe.error) {
-      warnings.push(modbusNibe.error);
-    }
+    ),
+  ]);
+
+  const nibeModbusConnected = Boolean(modbusNibe?.connected);
+  if (modbusNibe && !modbusNibe.connected && modbusNibe.error) {
+    warnings.push(modbusNibe.error);
   }
 
-  // Merge NIBE telemetry: prefer local Modbus TCP for deep metrics, enrich with Data API target/indoor if missing
+  // Prefer local Modbus TCP for deep metrics, enrich with Data API if any field is missing
   let nibe: NibeTelemetry;
   if (modbusNibe && modbusNibe.connected) {
     nibe = {
       ...modbusNibe,
       indoorTemp: modbusNibe.indoorTemp ?? dataApiNibe?.indoorTemp ?? null,
+      indoorHumidity: modbusNibe.indoorHumidity ?? dataApiNibe?.indoorHumidity ?? null,
       targetTemp: modbusNibe.targetTemp ?? dataApiNibe?.targetTemp ?? null,
     };
   } else if (dataApiNibe) {
@@ -98,18 +141,24 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
     nibe = {
       source: 'unconfigured',
       connected: false,
+      writable: false,
       name: 'NIBE S735-4',
       model: 'Ej ansluten ännu',
       outdoorTemp: null,
       indoorTemp: null,
+      indoorHumidity: null,
       targetTemp: null,
       hotWaterTemp: null,
       hotWaterChargingTemp: null,
       supplyTemp: null,
       returnTemp: null,
+      deltaT: null,
       compressorHz: null,
       electricalAdditionKw: null,
       degreeMinutes: null,
+      heatingCurve: null,
+      curveOffset: null,
+      moreHotWaterHours: null,
       operatingMode: null,
       lastUpdated: null,
     };
@@ -161,12 +210,14 @@ async function buildLiveSnapshot(forceRefresh = false): Promise<DashboardSnapsho
       monthTotalKwh: gqlData?.monthTotalKwh ?? 0,
       monthTotalCost: gqlData?.monthTotalCost ?? 0,
       monthAvgUnitPrice: gqlData?.monthAvgUnitPrice ?? null,
+      monthProductionKwh: gqlData?.monthProductionKwh ?? 0,
     },
     live: {
       latest: latestLive,
       history: pulseManager.getHistory(),
     },
     nibe,
+    solarForecast,
     devices: dataApiDevices,
   };
 }
@@ -188,10 +239,25 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// Sanitized raw Tibber Data API devices payload to inspect vendor-specific fields (Growatt/XPENG/Zaptec)
+app.get('/api/debug/devices', async (_req, res) => {
+  if (!dataApiClient.isAuthenticated()) {
+    res.json({ authenticated: false, devices: [] });
+    return;
+  }
+  try {
+    await dataApiClient.getDevicesAndNibe(false);
+    res.json({ authenticated: true, devices: dataApiClient.getRawDevicesDebug() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Fel vid hämtning' });
+  }
+});
+
 app.get('/api/overview', async (req, res) => {
   const forceRefresh = req.query.refresh === '1';
   const requestedDemo = req.query.demo === '1';
   const useDemo = requestedDemo || demoModeForced;
+  const solarOverrides = parseSolarOverrides(req.query);
 
   if (useDemo) {
     const snap = getDemoSnapshot(config.mainFuseAmps);
@@ -204,13 +270,47 @@ app.get('/api/overview', async (req, res) => {
   }
 
   try {
-    const snapshot = await buildLiveSnapshot(forceRefresh);
+    const snapshot = await buildLiveSnapshot(forceRefresh, solarOverrides);
     res.json(snapshot);
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Ett fel uppstod vid hämtning av energidata.',
     });
   }
+});
+
+// NIBE S735-4 local Modbus TCP write controls (More Hot Water & Curve Offset)
+app.post('/api/nibe/control', async (req, res) => {
+  if (demoModeForced) {
+    res.json({ ok: true, demo: true });
+    return;
+  }
+
+  if (!config.nibeModbusHost) {
+    res.status(400).json({ ok: false, error: 'NIBE_MODBUS_HOST är inte konfigurerad i .env.local.' });
+    return;
+  }
+
+  const { type, hours, offset } = req.body ?? {};
+  const modbusCfg = {
+    host: config.nibeModbusHost,
+    port: config.nibeModbusPort,
+    unitId: config.nibeModbusUnitId,
+  };
+
+  if (type === 'hot_water' && typeof hours === 'number') {
+    const result = await writeNibeControl(modbusCfg, { type: 'hot_water', hours });
+    res.status(result.ok ? 200 : 400).json(result);
+    return;
+  }
+
+  if (type === 'curve_offset' && typeof offset === 'number') {
+    const result = await writeNibeControl(modbusCfg, { type: 'curve_offset', offset });
+    res.status(result.ok ? 200 : 400).json(result);
+    return;
+  }
+
+  res.status(400).json({ ok: false, error: 'Ogiltigt styrkommando.' });
 });
 
 app.post('/api/mode', (req, res) => {
@@ -365,7 +465,6 @@ app.listen(config.port, host, () => {
     })`,
   );
 
-  // Warm up Tibber GraphQL + Pulse stream immediately on boot when token is present
   if (config.tibberAccessToken && !demoModeForced) {
     fetchTibberGraphqlOverview(config.tibberAccessToken, config.tibberHomeId || undefined)
       .then((data) => {

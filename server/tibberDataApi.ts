@@ -28,7 +28,7 @@ const DEFAULT_SCOPES = [
 interface StoredTokens {
   accessToken: string;
   refreshToken?: string;
-  expiresAt: number; // epoch ms
+  expiresAt: number;
   scope?: string;
 }
 
@@ -40,6 +40,7 @@ interface PendingAuth {
 
 interface DevicesCache {
   devices: ConnectedDevice[];
+  rawDevices: unknown[];
   nibe: NibeTelemetry | null;
   fetchedAt: number;
 }
@@ -73,10 +74,7 @@ export class TibberDataApiClient {
 
     const state = crypto.randomBytes(24).toString('base64url');
     const codeVerifier = crypto.randomBytes(48).toString('base64url');
-    const codeChallenge = crypto
-      .createHash('sha256')
-      .update(codeVerifier)
-      .digest('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
 
     const redirectUri = this.resolveRedirectUri(requestOrigin);
 
@@ -158,6 +156,10 @@ export class TibberDataApiClient {
     }
   }
 
+  public getRawDevicesDebug(): unknown[] {
+    return this.devicesCache?.rawDevices ?? [];
+  }
+
   public async getDevicesAndNibe(
     forceRefresh = false,
   ): Promise<{ devices: ConnectedDevice[]; nibe: NibeTelemetry | null }> {
@@ -175,6 +177,7 @@ export class TibberDataApiClient {
       : homesPayload?.homes ?? homesPayload?.data ?? [];
 
     const allDevices: ConnectedDevice[] = [];
+    const rawDevices: unknown[] = [];
     let nibe: NibeTelemetry | null = null;
 
     for (const home of homes) {
@@ -198,7 +201,52 @@ export class TibberDataApiClient {
           }
         }
 
+        // For solar inverters, also try fetching today's device history if supported
+        let historyTodayKwh: number | null = null;
         const normalized = normalizeDataApiDevice(detailed);
+        if (
+          normalized.category === 'inverter' &&
+          normalized.energyTodayKwh == null &&
+          Array.isArray(detailed?.supportedHistory) &&
+          detailed.supportedHistory.length > 0 &&
+          item.id
+        ) {
+          try {
+            const startOfDay = new Date();
+            startOfDay.setHours(0, 0, 0, 0);
+            const resolution = detailed.supportedHistory.includes('hour')
+              ? 'hour'
+              : detailed.supportedHistory[0];
+            const hist = await this.apiGet(
+              `/v1/homes/${encodeURIComponent(homeId)}/devices/${encodeURIComponent(
+                item.id,
+              )}/history?resolution=${encodeURIComponent(resolution)}&since=${encodeURIComponent(
+                startOfDay.toISOString(),
+              )}`,
+            );
+            const pts: any[] = hist?.data ?? [];
+            let sum = 0;
+            let found = false;
+            for (const pt of pts) {
+              const metrics = pt?.metrics ?? {};
+              for (const [k, v] of Object.entries(metrics)) {
+                if (typeof v === 'number' && /prod|energy|yield|solar|gen/i.test(k)) {
+                  sum += v;
+                  found = true;
+                }
+              }
+            }
+            if (found) {
+              // If values look like Wh (> 100 for a single winter day), convert to kWh
+              historyTodayKwh = Number((sum > 200 ? sum / 1000 : sum).toFixed(2));
+              normalized.energyTodayKwh = historyTodayKwh;
+            }
+          } catch {
+            // Optional enrichment — ignore history errors
+          }
+        }
+
+        rawDevices.push(detailed);
         allDevices.push(normalized);
 
         if (!nibe && isNibeOrHeatPump(detailed, normalized)) {
@@ -207,7 +255,7 @@ export class TibberDataApiClient {
       }
     }
 
-    this.devicesCache = { devices: allDevices, nibe, fetchedAt: Date.now() };
+    this.devicesCache = { devices: allDevices, rawDevices, nibe, fetchedAt: Date.now() };
     return { devices: allDevices, nibe };
   }
 
@@ -308,7 +356,7 @@ export class TibberDataApiClient {
     if (requestOrigin) {
       return `${requestOrigin.replace(/\/$/, '')}/api/auth/tibber/callback`;
     }
-    return 'http://localhost:3000/api/auth/tibber/callback';
+    return 'http://localhost:3050/api/auth/tibber/callback';
   }
 
   private loadStoredTokens(): void {
@@ -342,112 +390,216 @@ export class TibberDataApiClient {
   }
 }
 
-function flattenAttributes(raw: any): Record<string, any> {
-  const result: Record<string, any> = {};
-  const attrs = raw?.attributes;
+interface FlatEntry {
+  value: unknown;
+  unit?: string;
+}
 
-  if (Array.isArray(attrs)) {
-    for (const entry of attrs) {
-      if (!entry) continue;
-      const key = entry.id ?? entry.name ?? entry.key;
-      if (key) result[String(key)] = entry.value ?? entry.state ?? entry;
-    }
-  } else if (attrs && typeof attrs === 'object') {
-    Object.assign(result, attrs);
-  }
+function flattenDeviceFields(raw: any): Record<string, FlatEntry> {
+  const result: Record<string, FlatEntry> = {};
 
-  if (Array.isArray(raw?.capabilities)) {
-    for (const cap of raw.capabilities) {
-      if (!cap) continue;
-      const key = cap.id ?? cap.name;
-      if (key && cap.value !== undefined) result[String(key)] = cap.value;
+  const ingestObject = (obj: any, prefix = '') => {
+    if (!obj || typeof obj !== 'object') return;
+    if (Array.isArray(obj)) {
+      for (const item of obj) {
+        if (!item || typeof item !== 'object') continue;
+        const key = item.id ?? item.name ?? item.key ?? item.displayName;
+        if (key) {
+          const val = item.value ?? item.state ?? item.currentValue;
+          if (val !== undefined) {
+            result[prefix ? `${prefix}.${key}` : String(key)] = {
+              value: val,
+              unit: item.unit,
+            };
+          }
+        }
+      }
+      return;
     }
-  }
+
+    for (const [k, v] of Object.entries(obj)) {
+      const fullKey = prefix ? `${prefix}.${k}` : k;
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+        const rec = v as Record<string, unknown>;
+        if ('value' in rec && (typeof rec.value !== 'object' || rec.value === null)) {
+          result[fullKey] = {
+            value: rec.value,
+            unit: typeof rec.unit === 'string' ? rec.unit : undefined,
+          };
+        } else {
+          ingestObject(rec, fullKey);
+        }
+      } else if (v !== undefined) {
+        result[fullKey] = { value: v };
+      }
+    }
+  };
+
+  ingestObject(raw?.attributes);
+  ingestObject(raw?.capabilities);
+  ingestObject(raw?.telemetry);
 
   return result;
 }
 
-function findNumeric(attrs: Record<string, any>, patterns: RegExp[]): number | null {
-  for (const [key, value] of Object.entries(attrs)) {
+function findEntryNumeric(
+  attrs: Record<string, FlatEntry>,
+  patterns: RegExp[],
+): { value: number; unit?: string } | null {
+  for (const [key, entry] of Object.entries(attrs)) {
     if (patterns.some((p) => p.test(key))) {
-      if (typeof value === 'number' && Number.isFinite(value)) return value;
-      if (typeof value === 'object' && value !== null && typeof value.value === 'number') {
-        return value.value;
+      const v = entry.value;
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        return { value: v, unit: entry.unit };
       }
-      if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
-        return Number(value);
+      if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) {
+        return { value: Number(v), unit: entry.unit };
       }
     }
   }
   return null;
 }
 
-function findString(attrs: Record<string, any>, patterns: RegExp[]): string | null {
-  for (const [key, value] of Object.entries(attrs)) {
+function findEntryString(attrs: Record<string, FlatEntry>, patterns: RegExp[]): string | null {
+  for (const [key, entry] of Object.entries(attrs)) {
     if (patterns.some((p) => p.test(key))) {
-      if (typeof value === 'string' && value.trim()) return value.trim();
-      if (typeof value === 'object' && value !== null && typeof value.value === 'string') {
-        return value.value.trim();
+      if (typeof entry.value === 'string' && entry.value.trim()) {
+        return entry.value.trim();
       }
     }
   }
   return null;
+}
+
+export function translateDeviceStatus(rawStatus: string | null): string | null {
+  if (!rawStatus) return null;
+  const s = rawStatus.toLowerCase();
+  if (s === 'disconnected' || s === 'unplugged') return 'Ej ansluten';
+  if (s === 'connected' || s === 'plugged_in') return 'Ansluten';
+  if (s === 'charging') return 'Laddar';
+  if (s === 'complete' || s === 'completed' || s === 'charged') return 'Fulladdad';
+  if (s === 'idle' || s === 'standby') return 'Viloläge';
+  if (s === 'paused' || s === 'waiting') return 'Pausad';
+  if (s === 'producing' || s === 'generating') return 'Producerar';
+  if (s === 'online') return 'Online';
+  if (s === 'offline') return 'Offline';
+  return rawStatus;
 }
 
 function detectCategory(raw: any): ConnectedDevice['category'] {
   const text = `${raw?.category ?? ''} ${raw?.type ?? ''} ${raw?.info?.brand ?? ''} ${raw?.info?.model ?? ''} ${raw?.info?.name ?? ''}`.toLowerCase();
   if (text.includes('nibe') || text.includes('heat') || text.includes('pump')) return 'heat_pump';
   if (text.includes('thermostat')) return 'thermostat';
-  if (text.includes('charger') || text.includes('evse') || text.includes('easee') || text.includes('zaptec')) return 'charger';
-  if (text.includes('vehicle') || text.includes('car') || text.includes('tesla') || text.includes('volvo') || text.includes('polestar')) return 'vehicle';
+  if (
+    text.includes('charger') ||
+    text.includes('evse') ||
+    text.includes('easee') ||
+    text.includes('zaptec') ||
+    text.includes('wallbox')
+  ) {
+    return 'charger';
+  }
+  if (
+    text.includes('vehicle') ||
+    text.includes('car') ||
+    text.includes('xpeng') ||
+    text.includes('tesla') ||
+    text.includes('volvo') ||
+    text.includes('polestar')
+  ) {
+    return 'vehicle';
+  }
+  if (
+    text.includes('inverter') ||
+    text.includes('growatt') ||
+    text.includes('solar') ||
+    text.includes('huawei') ||
+    text.includes('fronius') ||
+    text.includes('sma') ||
+    text.includes('ferroamp')
+  ) {
+    return 'inverter';
+  }
   if (text.includes('pulse') || text.includes('watty') || text.includes('meter')) return 'meter';
-  if (text.includes('inverter') || text.includes('solar') || text.includes('battery')) return 'inverter';
   return 'other';
+}
+
+function normalizePowerToWatts(entry: { value: number; unit?: string } | null): number | null {
+  if (!entry) return null;
+  if (entry.unit?.toLowerCase() === 'kw') {
+    return Math.round(entry.value * 1000);
+  }
+  return Math.round(entry.value);
+}
+
+function normalizeEnergyToKwh(entry: { value: number; unit?: string } | null): number | null {
+  if (!entry) return null;
+  if (entry.unit?.toLowerCase() === 'wh') {
+    return Number((entry.value / 1000).toFixed(2));
+  }
+  return Number(entry.value.toFixed(2));
 }
 
 function normalizeDataApiDevice(raw: any): ConnectedDevice {
   const info = raw?.info ?? {};
-  const attrs = flattenAttributes(raw);
+  const attrs = flattenDeviceFields(raw);
   const category = detectCategory(raw);
   const metrics: NormalizedDeviceMetric[] = [];
 
-  const indoorTemp = findNumeric(attrs, [/indoor|room|current.*temp|temperature$/i]);
-  const targetTemp = findNumeric(attrs, [/target.*temp|setpoint/i]);
-  const outdoorTemp = findNumeric(attrs, [/outdoor|outside|ambient/i]);
-  const hotWater = findNumeric(attrs, [/water.*temp|dhw|bt7/i]);
-  const battery = findNumeric(attrs, [/battery|soc|charge.*level|stateOfCharge/i]);
-  const power = findNumeric(attrs, [/power|watt/i]);
-  const status = findString(attrs, [/status|mode|state|charging/i]);
+  const battery = findEntryNumeric(attrs, [/battery|soc|stateOfCharge|chargeLevel/i]);
+  const range = findEntryNumeric(attrs, [/range|distance/i]);
+  const powerEntry = findEntryNumeric(attrs, [
+    /production.*power|solar.*power|power.*flow|current.*power|charging.*power|power$|watt/i,
+  ]);
+  const energyTodayEntry = findEntryNumeric(attrs, [
+    /today|daily.*prod|produced.*today|energy.*today|yield.*today/i,
+  ]);
+  const energyTotalEntry = findEntryNumeric(attrs, [
+    /total.*prod|lifetime|total.*energy|total.*yield/i,
+  ]);
+  const rawStatus = findEntryString(attrs, [
+    /charging.*status|connector.*status|plug.*status|status|mode|state/i,
+  ]);
+  const chargingStatus = translateDeviceStatus(rawStatus);
 
-  if (indoorTemp !== null) {
-    metrics.push({ label: 'Innetemp', value: indoorTemp.toFixed(1), unit: '°C' });
-  }
-  if (targetTemp !== null) {
-    metrics.push({ label: 'Måltemp', value: targetTemp.toFixed(1), unit: '°C' });
-  }
-  if (outdoorTemp !== null) {
-    metrics.push({ label: 'Utetemp', value: outdoorTemp.toFixed(1), unit: '°C' });
-  }
-  if (hotWater !== null) {
-    metrics.push({ label: 'Varmvatten', value: hotWater.toFixed(1), unit: '°C' });
-  }
+  const powerW = normalizePowerToWatts(powerEntry);
+  const energyTodayKwh = normalizeEnergyToKwh(energyTodayEntry);
+  const energyTotalKwh = normalizeEnergyToKwh(energyTotalEntry);
+
   if (battery !== null) {
     metrics.push({
       label: 'Batteri',
-      value: Math.round(battery).toString(),
+      value: Math.round(battery.value).toString(),
       unit: '%',
-      tone: battery >= 60 ? 'good' : battery <= 20 ? 'warn' : 'neutral',
+      tone: battery.value >= 60 ? 'good' : battery.value <= 20 ? 'warn' : 'neutral',
     });
   }
-  if (power !== null) {
+  if (range !== null) {
+    metrics.push({ label: 'Räckvidd', value: Math.round(range.value).toString(), unit: 'km' });
+  }
+  if (powerW !== null) {
     metrics.push({
-      label: 'Effekt',
-      value: power >= 1000 ? (power / 1000).toFixed(2) : Math.round(power).toString(),
-      unit: power >= 1000 ? 'kW' : 'W',
+      label: category === 'inverter' ? 'Produktion' : 'Effekt',
+      value: Math.abs(powerW) >= 1000 ? (powerW / 1000).toFixed(2) : Math.round(powerW).toString(),
+      unit: Math.abs(powerW) >= 1000 ? 'kW' : 'W',
+      tone: powerW > 0 ? 'good' : 'neutral',
     });
   }
-  if (status) {
-    metrics.push({ label: 'Status', value: status });
+  if (energyTodayKwh !== null) {
+    metrics.push({ label: 'Idag', value: energyTodayKwh.toFixed(1), unit: 'kWh' });
+  }
+  if (chargingStatus) {
+    metrics.push({
+      label: 'Status',
+      value: chargingStatus,
+      tone: chargingStatus === 'Laddar' || chargingStatus === 'Producerar' ? 'good' : 'neutral',
+    });
+  }
+
+  // Convert flattened map to plain object for debugging/inspection
+  const plainRaw: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(attrs)) {
+    plainRaw[k] = v.unit ? `${v.value} ${v.unit}` : v.value;
   }
 
   return {
@@ -457,10 +609,16 @@ function normalizeDataApiDevice(raw: any): ConnectedDevice {
     model: String(info.model ?? raw?.model ?? ''),
     category,
     source: 'tibber_data_api',
-    online: raw?.online !== false && attrs.connectivity !== 'offline',
+    online: raw?.online !== false && attrs.connectivity?.value !== 'offline',
     lastUpdated: raw?.lastSeen ?? raw?.updatedAt ?? new Date().toISOString(),
     metrics,
-    rawAttributes: attrs,
+    batteryPercent: battery ? Math.round(battery.value) : null,
+    rangeKm: range ? Math.round(range.value) : null,
+    chargingStatus,
+    powerW,
+    energyTodayKwh,
+    energyTotalKwh,
+    rawAttributes: plainRaw,
   };
 }
 
@@ -470,23 +628,31 @@ function isNibeOrHeatPump(raw: any, normalized: ConnectedDevice): boolean {
 }
 
 function extractNibeFromDataApi(raw: any, normalized: ConnectedDevice): NibeTelemetry {
-  const attrs = normalized.rawAttributes ?? {};
+  const attrs = flattenDeviceFields(raw);
+  const supply = findEntryNumeric(attrs, [/supply|bt2/i])?.value ?? null;
+  const ret = findEntryNumeric(attrs, [/return|bt3/i])?.value ?? null;
   return {
     source: 'tibber_data_api',
     connected: normalized.online,
+    writable: false,
     name: normalized.name || 'NIBE S735-4',
     model: normalized.model || 'S735-4 (via Tibber)',
-    outdoorTemp: findNumeric(attrs, [/outdoor|outside|bt1/i]),
-    indoorTemp: findNumeric(attrs, [/indoor|room|current.*temp|bt50|temperature$/i]),
-    targetTemp: findNumeric(attrs, [/target.*temp|setpoint/i]),
-    hotWaterTemp: findNumeric(attrs, [/water.*temp|dhw|bt7/i]),
-    hotWaterChargingTemp: findNumeric(attrs, [/water.*charg|bt6/i]),
-    supplyTemp: findNumeric(attrs, [/supply|bt2/i]),
-    returnTemp: findNumeric(attrs, [/return|bt3/i]),
-    compressorHz: findNumeric(attrs, [/compressor|freq/i]),
-    electricalAdditionKw: findNumeric(attrs, [/add.*heat|elpatron|electric.*add/i]),
-    degreeMinutes: findNumeric(attrs, [/degree.*min/i]),
-    operatingMode: findString(attrs, [/mode|status|priority|state/i]) ?? 'Ansluten via Tibber',
+    outdoorTemp: findEntryNumeric(attrs, [/outdoor|outside|bt1/i])?.value ?? null,
+    indoorTemp: findEntryNumeric(attrs, [/indoor|room|current.*temp|bt50|temperature$/i])?.value ?? null,
+    indoorHumidity: findEntryNumeric(attrs, [/humid/i])?.value ?? null,
+    targetTemp: findEntryNumeric(attrs, [/target.*temp|setpoint/i])?.value ?? null,
+    hotWaterTemp: findEntryNumeric(attrs, [/water.*temp|dhw|bt7/i])?.value ?? null,
+    hotWaterChargingTemp: findEntryNumeric(attrs, [/water.*charg|bt6/i])?.value ?? null,
+    supplyTemp: supply,
+    returnTemp: ret,
+    deltaT: supply != null && ret != null ? Number((supply - ret).toFixed(1)) : null,
+    compressorHz: findEntryNumeric(attrs, [/compressor|freq/i])?.value ?? null,
+    electricalAdditionKw: findEntryNumeric(attrs, [/add.*heat|elpatron|electric.*add/i])?.value ?? null,
+    degreeMinutes: findEntryNumeric(attrs, [/degree.*min/i])?.value ?? null,
+    heatingCurve: null,
+    curveOffset: null,
+    moreHotWaterHours: null,
+    operatingMode: translateDeviceStatus(findEntryString(attrs, [/mode|status|priority|state/i])) ?? 'Ansluten via Tibber',
     lastUpdated: normalized.lastUpdated ?? new Date().toISOString(),
   };
 }

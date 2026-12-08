@@ -25,6 +25,7 @@ export interface TibberGraphqlData {
   monthTotalKwh: number;
   monthTotalCost: number;
   monthAvgUnitPrice: number | null;
+  monthProductionKwh: number;
 }
 
 interface CacheEntry {
@@ -112,6 +113,14 @@ function buildOverviewQuery(useQuarterHourly: boolean): string {
               cost
               unitPrice
               currency
+            }
+          }
+          dailyProduction: production(resolution: DAILY, last: 31) {
+            nodes {
+              from
+              to
+              production
+              profit
             }
           }
         }
@@ -242,17 +251,33 @@ export async function fetchTibberGraphqlOverview(
       currency: n.currency ?? detectedCurrency,
     }));
 
+  const rawProd: any[] = home.dailyProduction?.nodes ?? [];
+  const prodByDay = new Map<string, { production: number; profit: number }>();
+  for (const p of rawProd) {
+    if (p?.from && p.production != null) {
+      prodByDay.set(p.from.slice(0, 10), {
+        production: Number(p.production ?? 0),
+        profit: Number(p.profit ?? 0),
+      });
+    }
+  }
+
   const rawDaily: any[] = home.dailyConsumption?.nodes ?? [];
   const dailyConsumption: DailyConsumptionPoint[] = rawDaily
     .filter((n) => n && n.from && n.consumption != null)
-    .map((n) => ({
-      from: n.from,
-      to: n.to,
-      consumption: Number(n.consumption ?? 0),
-      cost: Number(n.cost ?? 0),
-      unitPrice: n.unitPrice != null ? Number(n.unitPrice) : null,
-      currency: n.currency ?? detectedCurrency,
-    }));
+    .map((n) => {
+      const p = prodByDay.get(n.from.slice(0, 10));
+      return {
+        from: n.from,
+        to: n.to,
+        consumption: Number(n.consumption ?? 0),
+        cost: Number(n.cost ?? 0),
+        production: p?.production ?? 0,
+        profit: p?.profit ?? 0,
+        unitPrice: n.unitPrice != null ? Number(n.unitPrice) : null,
+        currency: n.currency ?? detectedCurrency,
+      };
+    });
 
   const now = new Date();
   const currentYear = now.getFullYear();
@@ -265,6 +290,7 @@ export async function fetchTibberGraphqlOverview(
 
   const monthTotalKwh = monthDaily.reduce((sum, d) => sum + d.consumption, 0);
   const monthTotalCost = monthDaily.reduce((sum, d) => sum + d.cost, 0);
+  const monthProductionKwh = monthDaily.reduce((sum, d) => sum + (d.production ?? 0), 0);
   const monthAvgUnitPrice =
     monthTotalKwh > 0 ? Number((monthTotalCost / monthTotalKwh).toFixed(3)) : null;
 
@@ -288,6 +314,7 @@ export async function fetchTibberGraphqlOverview(
     monthTotalKwh,
     monthTotalCost,
     monthAvgUnitPrice,
+    monthProductionKwh,
   };
 
   cache = { data: result, fetchedAt: Date.now() };

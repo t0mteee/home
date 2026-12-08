@@ -2,12 +2,14 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DashboardSnapshot, LiveMeasurement, PowerSample } from '../shared/types';
 import { CurrentPriceCard } from './components/CurrentPriceCard';
+import { EvChargingCard } from './components/EvChargingCard';
 import { Header } from './components/Header';
 import { HistorySummaryCard } from './components/HistorySummaryCard';
 import { LivePowerCard } from './components/LivePowerCard';
-import { NibeDevicesCard } from './components/NibeDevicesCard';
+import { NibeCard } from './components/NibeCard';
 import { PriceConsumptionChart } from './components/PriceConsumptionChart';
-import { SettingsDrawer } from './components/SettingsDrawer';
+import { SettingsDrawer, type SolarSettings } from './components/SettingsDrawer';
+import { SolarCard } from './components/SolarCard';
 import { TodayPlannerCard } from './components/TodayPlannerCard';
 import {
   aggregatePricesToHourly,
@@ -36,7 +38,7 @@ export default function App() {
     null,
   );
 
-  // User preferences persisted locally per wall tablet / browser
+  // Persisted tablet/browser preferences
   const [theme, setTheme] = useState<'dark' | 'light'>(() => readStored('he-theme', 'dark'));
   const [priceUnit, setPriceUnit] = useState<PriceUnitMode>(() =>
     readStored('he-price-unit', 'sek'),
@@ -53,9 +55,11 @@ export default function App() {
   const [fuseOverride, setFuseOverride] = useState<number | null>(() =>
     readStored('he-fuse-override', null),
   );
+  const [solarOverride, setSolarOverride] = useState<SolarSettings | null>(() =>
+    readStored('he-solar-override', null),
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Apply theme to document
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -89,7 +93,7 @@ export default function App() {
     if (oauth === 'connected') {
       setOauthNotice({
         tone: 'good',
-        text: 'Tibber Data API är nu kopplat! Enheter och NIBE-data hämtas automatiskt.',
+        text: 'Tibber Data API är nu kopplat! Elbil, laddbox och solceller hämtas automatiskt.',
       });
       window.history.replaceState({}, '', window.location.pathname);
     } else if (oauth === 'error') {
@@ -101,29 +105,44 @@ export default function App() {
     }
   }, []);
 
-  const fetchOverview = useCallback(async (force = false) => {
-    if (force) setIsRefreshing(true);
-    try {
-      const res = await fetch(`/api/overview${force ? '?refresh=1' : ''}`);
-      if (!res.ok) {
-        throw new Error(`Servern svarade med HTTP ${res.status}`);
+  const fetchOverview = useCallback(
+    async (force = false, nextSolar?: SolarSettings | null) => {
+      if (force) setIsRefreshing(true);
+      try {
+        const params = new URLSearchParams();
+        if (force) params.set('refresh', '1');
+        const activeSolar = nextSolar !== undefined ? nextSolar : solarOverride;
+        if (activeSolar) {
+          params.set('kwp', String(activeSolar.kwp));
+          params.set('tilt', String(activeSolar.tilt));
+          params.set('azimuth', String(activeSolar.azimuth));
+          if (activeSolar.lat) params.set('lat', String(activeSolar.lat));
+          if (activeSolar.lon) params.set('lon', String(activeSolar.lon));
+        }
+
+        const qs = params.toString();
+        const res = await fetch(`/api/overview${qs ? `?${qs}` : ''}`);
+        if (!res.ok) {
+          throw new Error(`Servern svarade med HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as DashboardSnapshot;
+        setSnapshot(data);
+        setError(null);
+        if (data.live.latest) {
+          setLiveLatest(data.live.latest);
+        }
+        if (data.live.history.length > 0) {
+          setLiveHistory(data.live.history);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Kunde inte hämta energidata');
+      } finally {
+        setLoading(false);
+        setIsRefreshing(false);
       }
-      const data = (await res.json()) as DashboardSnapshot;
-      setSnapshot(data);
-      setError(null);
-      if (data.live.latest) {
-        setLiveLatest(data.live.latest);
-      }
-      if (data.live.history.length > 0) {
-        setLiveHistory(data.live.history);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kunde inte hämta energidata');
-    } finally {
-      setLoading(false);
-      setIsRefreshing(false);
-    }
-  }, []);
+    },
+    [solarOverride],
+  );
 
   // Initial load + periodic refresh every 2 minutes
   useEffect(() => {
@@ -214,6 +233,25 @@ export default function App() {
     );
   }, [snapshot, plannerHours, viewResolution]);
 
+  // Split Tibber Data API devices cleanly by role
+  const { vehicles, chargers, inverters, otherDevices } = useMemo(() => {
+    const devs = snapshot?.devices ?? [];
+    return {
+      vehicles: devs.filter((d) => d.category === 'vehicle'),
+      chargers: devs.filter((d) => d.category === 'charger'),
+      inverters: devs.filter((d) => d.category === 'inverter'),
+      otherDevices: devs.filter(
+        (d) =>
+          d.category !== 'vehicle' &&
+          d.category !== 'charger' &&
+          d.category !== 'inverter' &&
+          d.category !== 'heat_pump' &&
+          d.category !== 'thermostat' &&
+          d.category !== 'meter',
+      ),
+    };
+  }, [snapshot?.devices]);
+
   if (loading || !snapshot) {
     return (
       <main className="app-shell">
@@ -228,6 +266,13 @@ export default function App() {
   }
 
   const effectiveFuse = fuseOverride ?? snapshot.home.mainFuseSize;
+  const effectiveSolar: SolarSettings = solarOverride ?? {
+    kwp: snapshot.solarForecast.kwp,
+    tilt: snapshot.solarForecast.tilt,
+    azimuth: snapshot.solarForecast.azimuth,
+    lat: 0,
+    lon: 0,
+  };
 
   return (
     <main className="app-shell">
@@ -307,12 +352,32 @@ export default function App() {
         onChangeShowTomorrow={setShowTomorrow}
       />
 
-      {/* Row 3: NIBE S735-4 & Devices + 7-Day & Monthly History */}
-      <div className="secondary-grid">
-        <NibeDevicesCard
+      {/* Row 3: Dedicated NIBE S735-4 + Dedicated Solar & Forecast */}
+      <div className="equal-grid">
+        <NibeCard
           nibe={snapshot.nibe}
-          devices={snapshot.devices}
           status={snapshot.status}
+          currentPrice={snapshot.prices.current}
+          onRefresh={() => fetchOverview(true)}
+        />
+
+        <SolarCard
+          inverters={inverters}
+          forecast={snapshot.solarForecast}
+          latestLive={liveLatest ?? snapshot.live.latest}
+          monthProductionKwh={snapshot.consumption.monthProductionKwh}
+        />
+      </div>
+
+      {/* Row 4: Dedicated EV & Charger + 7-Day & Monthly History */}
+      <div className="equal-grid">
+        <EvChargingCard
+          vehicles={vehicles}
+          chargers={chargers}
+          otherDevices={otherDevices}
+          status={snapshot.status}
+          cheapestWindow={cheapestWindow}
+          priceUnit={priceUnit}
         />
 
         <HistorySummaryCard
@@ -335,6 +400,12 @@ export default function App() {
         }}
         priceUnit={priceUnit}
         onChangePriceUnit={setPriceUnit}
+        solarSettings={effectiveSolar}
+        onChangeSolarSettings={(next) => {
+          setSolarOverride(next);
+          localStorage.setItem('he-solar-override', JSON.stringify(next));
+          fetchOverview(true, next);
+        }}
         onSwitchMode={handleSwitchMode}
         onDisconnectOauth={handleDisconnectOauth}
       />

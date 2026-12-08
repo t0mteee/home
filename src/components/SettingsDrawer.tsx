@@ -2,6 +2,14 @@ import { Link2, Unlink, X } from 'lucide-react';
 import type { IntegrationStatus } from '../../shared/types';
 import type { PriceUnitMode } from '../utils/format';
 
+export interface SolarSettings {
+  kwp: number;
+  tilt: number;
+  azimuth: number;
+  lat: number;
+  lon: number;
+}
+
 interface SettingsDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -10,6 +18,8 @@ interface SettingsDrawerProps {
   onChangeMainFuseAmps: (val: number) => void;
   priceUnit: PriceUnitMode;
   onChangePriceUnit: (val: PriceUnitMode) => void;
+  solarSettings: SolarSettings;
+  onChangeSolarSettings: (next: SolarSettings) => void;
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onDisconnectOauth: () => void;
 }
@@ -22,6 +32,8 @@ export function SettingsDrawer({
   onChangeMainFuseAmps,
   priceUnit,
   onChangePriceUnit,
+  solarSettings,
+  onChangeSolarSettings,
   onSwitchMode,
   onDisconnectOauth,
 }: SettingsDrawerProps) {
@@ -50,7 +62,7 @@ export function SettingsDrawer({
         </div>
 
         <div className="drawer-section">
-          <h3>Visning & gränsvärden</h3>
+          <h3>Visning & el</h3>
 
           <div className="field-row">
             <label htmlFor="select-price-unit">Prisenhet</label>
@@ -83,6 +95,64 @@ export function SettingsDrawer({
               step={1}
               value={mainFuseAmps}
               onChange={(e) => onChangeMainFuseAmps(Math.max(10, Number(e.target.value) || 16))}
+            />
+          </div>
+        </div>
+
+        <div className="drawer-section">
+          <h3>Solprognos (Open-Meteo)</h3>
+          <div className="field-row">
+            <label htmlFor="input-solar-kwp">Installerad effekt (kWp)</label>
+            <input
+              id="input-solar-kwp"
+              className="field-input"
+              type="number"
+              min={0.5}
+              max={30}
+              step={0.1}
+              value={solarSettings.kwp}
+              onChange={(e) =>
+                onChangeSolarSettings({
+                  ...solarSettings,
+                  kwp: Math.max(0.5, Number(e.target.value) || 4.0),
+                })
+              }
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="input-solar-tilt">Taklutning (°)</label>
+            <input
+              id="input-solar-tilt"
+              className="field-input"
+              type="number"
+              min={0}
+              max={90}
+              step={1}
+              value={solarSettings.tilt}
+              onChange={(e) =>
+                onChangeSolarSettings({
+                  ...solarSettings,
+                  tilt: Math.max(0, Math.min(90, Number(e.target.value) || 30)),
+                })
+              }
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="input-solar-az">Väderstreck (0=S, -90=Ö, 90=V)</label>
+            <input
+              id="input-solar-az"
+              className="field-input"
+              type="number"
+              min={-180}
+              max={180}
+              step={5}
+              value={solarSettings.azimuth}
+              onChange={(e) =>
+                onChangeSolarSettings({
+                  ...solarSettings,
+                  azimuth: Math.max(-180, Math.min(180, Number(e.target.value) || 0)),
+                })
+              }
             />
           </div>
         </div>
@@ -146,7 +216,7 @@ export function SettingsDrawer({
           </div>
 
           <div className="integration-row">
-            <span>Tibber Data API (OAuth2 / NIBE)</span>
+            <span>Tibber Data API (OAuth2)</span>
             {status.tibberDataApiConnected ? (
               <button type="button" className="icon-btn" onClick={onDisconnectOauth}>
                 <Unlink size={14} />

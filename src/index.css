@@ -994,6 +994,158 @@ select {
   font-size: 0.84rem;
 }
 
+/* Equal 2-column grid for NIBE/Solar and EV/History rows */
+.equal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+
+.nibe-metric-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+}
+
+.nibe-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stepper-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+}
+
+.stepper-label {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  margin-right: 4px;
+}
+
+.inline-note {
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.inline-note.good {
+  background: var(--tone-good-soft);
+  color: var(--tone-good);
+}
+
+.inline-note.warn {
+  background: var(--tone-warn-soft);
+  color: var(--tone-warn);
+}
+
+.tips-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tip-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.tip-item strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.82rem;
+  margin-bottom: 2px;
+}
+
+.tip-item p {
+  margin: 0;
+}
+
+.tip-item.good {
+  background: var(--tone-good-soft);
+}
+
+.tip-item.warn {
+  background: var(--tone-warn-soft);
+}
+
+.tip-item.alert {
+  background: var(--tone-alert-soft);
+}
+
+.subtle-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.solar-chart-wrap {
+  width: 100%;
+  height: 94px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  padding: 6px 6px 2px;
+  overflow: hidden;
+}
+
+.ev-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ev-block {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ev-block-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ev-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ev-soc-big {
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--tone-good);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid {
@@ -1004,7 +1156,8 @@ select {
     grid-column: 1 / -1;
   }
 
-  .secondary-grid {
+  .secondary-grid,
+  .equal-grid {
     grid-template-columns: 1fr;
   }
 }

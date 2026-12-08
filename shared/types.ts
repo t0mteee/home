@@ -30,15 +30,10 @@ export interface DailyConsumptionPoint {
   to: string;
   consumption: number;
   cost: number;
+  production?: number;
+  profit?: number;
   unitPrice: number | null;
   currency: string;
-}
-
-export interface PeakHour {
-  from: string;
-  to: string;
-  consumption: number; // kWh in 1 hour == average kW for that hour
-  cost: number | null;
 }
 
 export interface LiveMeasurement {
@@ -50,7 +45,7 @@ export interface LiveMeasurement {
   maxPower: number | null;
   accumulatedConsumption: number | null; // kWh today
   accumulatedCost: number | null; // currency today
-  accumulatedProduction?: number | null;
+  accumulatedProduction?: number | null; // kWh exported today
   currency: string;
   currentL1: number | null;
   currentL2: number | null;
@@ -82,26 +77,70 @@ export interface ConnectedDevice {
   online: boolean;
   lastUpdated?: string;
   metrics: NormalizedDeviceMetric[];
+  // Structured fields for dedicated cards (EV / Charger / Solar)
+  batteryPercent?: number | null;
+  rangeKm?: number | null;
+  chargingStatus?: string | null;
+  powerW?: number | null;
+  energyTodayKwh?: number | null;
+  energyTotalKwh?: number | null;
   rawAttributes?: Record<string, unknown>;
+}
+
+export interface NibeTip {
+  tone: 'good' | 'warn' | 'alert' | 'neutral';
+  title: string;
+  detail: string;
 }
 
 export interface NibeTelemetry {
   source: 'nibe_modbus' | 'tibber_data_api' | 'demo' | 'unconfigured';
   connected: boolean;
+  writable: boolean;
   name: string;
   model: string;
   outdoorTemp: number | null;
   indoorTemp: number | null;
+  indoorHumidity: number | null;
   targetTemp: number | null;
   hotWaterTemp: number | null;
   hotWaterChargingTemp: number | null;
   supplyTemp: number | null;
   returnTemp: number | null;
+  deltaT: number | null;
   compressorHz: number | null;
   electricalAdditionKw: number | null;
   degreeMinutes: number | null;
+  heatingCurve: number | null;
+  curveOffset: number | null;
+  moreHotWaterHours: number | null;
   operatingMode: string | null;
   lastUpdated: string | null;
+  error?: string;
+}
+
+export interface SolarForecastHour {
+  time: string;
+  estimatedKw: number;
+  cloudCover: number; // %
+  irradianceWm2: number;
+  temperatureC: number | null;
+}
+
+export interface SolarForecast {
+  configured: boolean;
+  locationLabel: string;
+  kwp: number;
+  tilt: number;
+  azimuth: number;
+  currentCloudCover: number | null;
+  currentWeatherTemp: number | null;
+  todayEstimatedKwh: number;
+  tomorrowEstimatedKwh: number;
+  peakTodayKw: number;
+  peakTodayTime: string | null;
+  hourly: SolarForecastHour[];
+  fetchedAt: string | null;
   error?: string;
 }
 
@@ -143,11 +182,13 @@ export interface DashboardSnapshot {
     monthTotalKwh: number;
     monthTotalCost: number;
     monthAvgUnitPrice: number | null;
+    monthProductionKwh: number;
   };
   live: {
     latest: LiveMeasurement | null;
     history: PowerSample[];
   };
   nibe: NibeTelemetry;
+  solarForecast: SolarForecast;
   devices: ConnectedDevice[];
 }
