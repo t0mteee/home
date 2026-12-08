@@ -234,12 +234,13 @@ export function SolarCard({
         </div>
       </div>
 
-      {!growattLocal?.configured && (
+      {!growattLocal?.connected && (
         <div className="subtle-hint">
           <span>
-            Tips för ShineWiFi-dongel: vill du ha lokal realtids-watt utan molnfördröjning kan du
-            köra lätta <code>Grott</code>-containern på 192.168.1.29 och ange{' '}
-            <code>GROTT_URL</code> i <code>.env.local</code>.
+            Lokal Grott-proxy lyssnar på <code>192.168.1.100:5279</code> — peka Growatt ShineWiFi
+            dit (via <code>server.growatt.com</code> → Datalogger → Set Server IP) för realtids-watt
+            (W) även när huset konsumerar mer än solen ger. ShinePhone-appen fortsätter fungera
+            precis som vanligt.
           </span>
         </div>
       )}

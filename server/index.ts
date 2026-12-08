@@ -9,7 +9,7 @@ import type {
 } from '../shared/types.js';
 import { getSanitizedConfigForUi, loadConfig, saveConfigOverrides } from './config.js';
 import { getDemoSnapshot, nextDemoLiveMeasurement } from './demoData.js';
-import { fetchGrowattLocal } from './growattLocal.js';
+import { fetchGrowattLocal, getGrowattDebug, ingestGrottPush } from './growattLocal.js';
 import { MyUplinkClient } from './myUplink.js';
 import { NibeAutopilotManager } from './nibeAutopilot.js';
 import { NibeElpatronTracker } from './nibeHistory.js';
@@ -140,8 +140,46 @@ async function buildLiveSnapshot(
       forceRefresh,
     ),
     gridRewardsClient.refresh(forceRefresh),
-    fetchGrowattLocal(config.growattGrottUrl, forceRefresh),
+    fetchGrowattLocal(config.growattGrottUrl, config.dataDir, forceRefresh),
   ]);
+
+  // Enrich Growatt inverter device with real-time local Grott watts & today's kWh when available
+  if (growattLocal.configured && growattLocal.pvPowerW != null) {
+    const existingInvIdx = dataApiDevices.findIndex((d) => d.category === 'inverter');
+    if (existingInvIdx !== -1) {
+      const prev = dataApiDevices[existingInvIdx];
+      dataApiDevices = dataApiDevices.map((d, idx) =>
+        idx === existingInvIdx
+          ? {
+              ...prev,
+              online: growattLocal.connected || prev.online,
+              powerW: growattLocal.pvPowerW,
+              energyTodayKwh: growattLocal.energyTodayKwh ?? prev.energyTodayKwh,
+              chargingStatus: (growattLocal.pvPowerW ?? 0) > 10 ? 'Producerar' : 'Viloläge',
+              lastUpdated: growattLocal.lastUpdated ?? prev.lastUpdated,
+            }
+          : d,
+      );
+    } else {
+      dataApiDevices = [
+        ...dataApiDevices,
+        {
+          id: 'growatt-local',
+          name: 'Growatt MOD 4000TL3-XH',
+          brand: 'Growatt',
+          model: 'MOD 4000TL3-XH (Lokal Grott)',
+          category: 'inverter',
+          source: 'tibber_data_api',
+          online: growattLocal.connected,
+          powerW: growattLocal.pvPowerW,
+          energyTodayKwh: growattLocal.energyTodayKwh ?? undefined,
+          chargingStatus: (growattLocal.pvPowerW ?? 0) > 10 ? 'Producerar' : 'Viloläge',
+          lastUpdated: growattLocal.lastUpdated ?? undefined,
+          metrics: [],
+        },
+      ];
+    }
+  }
 
   const nibeModbusConnected = Boolean(modbusNibe?.connected);
   const myUplinkConnected = Boolean(myUplinkData?.connected);
@@ -676,6 +714,20 @@ app.get('/api/debug/myuplink', async (_req, res) => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Fel vid hämtning' });
   }
+});
+
+// Real-time local Growatt packet push from bundled Grott proxy container
+app.post('/api/growatt/push', (req, res) => {
+  try {
+    const status = ingestGrottPush(req.body, config.dataDir);
+    res.json({ ok: true, pvPowerW: status.pvPowerW, energyTodayKwh: status.energyTodayKwh });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Ogiltigt Grott-paket' });
+  }
+});
+
+app.get('/api/debug/growatt', (_req, res) => {
+  res.json(getGrowattDebug(config.dataDir));
 });
 
 app.get('/api/overview', async (req, res) => {

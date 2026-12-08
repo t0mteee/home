@@ -13,3 +13,24 @@ services:
       - TZ=Europe/Stockholm
     volumes:
       - ./.data:/app/.data
+
+  grott:
+    image: ledidobe/grott:latest
+    container_name: home-energy-grott
+    restart: unless-stopped
+    ports:
+      - "5279:5279"
+    volumes:
+      - ./grott/grottext_home.py:/app/grottext_home.py:ro
+    environment:
+      - gmode=proxy
+      - gnomqtt=True
+      - gblockcmd=False
+      - gextension=True
+      - gextname=grottext_home
+      - 'gextvar={"url": "http://home-energy:3000/api/growatt/push"}'
+      - gverbose=True
+      - TZ=Europe/Stockholm
+    depends_on:
+      - home-energy
+
