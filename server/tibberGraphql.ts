@@ -107,6 +107,14 @@ function buildOverviewQuery(useQuarterHourly: boolean): string {
               currency
             }
           }
+          hourlyProduction: production(resolution: HOURLY, last: 48) {
+            nodes {
+              from
+              to
+              production
+              profit
+            }
+          }
           dailyConsumption: consumption(resolution: DAILY, last: 31) {
             nodes {
               from
@@ -259,17 +267,52 @@ export async function fetchTibberGraphqlOverview(
     findCurrentFromPrices([...todayPrices, ...tomorrowPrices], actualResolution) ??
     (priceInfo?.current ? mapPriceNode(priceInfo.current, detectedCurrency) : null);
 
+  const rawHourlyProd: any[] = home.hourlyProduction?.nodes ?? [];
+  const hourlyProdByFrom = new Map<string, { production: number; profit: number; to: string }>();
+  for (const hp of rawHourlyProd) {
+    if (hp?.from && hp.production != null) {
+      hourlyProdByFrom.set(hp.from, {
+        production: Number(hp.production ?? 0),
+        profit: Number(hp.profit ?? 0),
+        to: hp.to,
+      });
+    }
+  }
+
   const rawHourly: any[] = home.hourlyConsumption?.nodes ?? [];
-  const hourlyConsumption: ConsumptionPoint[] = rawHourly
-    .filter((n) => n && n.from)
-    .map((n) => ({
+  const hourlyMap = new Map<string, ConsumptionPoint>();
+  for (const n of rawHourly) {
+    if (!n?.from) continue;
+    const prod = hourlyProdByFrom.get(n.from);
+    hourlyMap.set(n.from, {
       from: n.from,
       to: n.to,
-      consumption: n.consumption != null ? Number(n.consumption) : null,
+      consumption: n.consumption != null ? Number(n.consumption) : prod ? 0 : null,
       cost: n.cost != null ? Number(n.cost) : null,
+      production: prod ? prod.production : null,
+      profit: prod ? prod.profit : null,
       unitPrice: n.unitPrice != null ? Number(n.unitPrice) : null,
       currency: n.currency ?? detectedCurrency,
-    }));
+    });
+  }
+  // Ensure pure-export hours (where consumption node was omitted) still appear in the chart
+  for (const [from, prod] of hourlyProdByFrom.entries()) {
+    if (!hourlyMap.has(from)) {
+      hourlyMap.set(from, {
+        from,
+        to: prod.to,
+        consumption: 0,
+        cost: 0,
+        production: prod.production,
+        profit: prod.profit,
+        unitPrice: null,
+        currency: detectedCurrency,
+      });
+    }
+  }
+  const hourlyConsumption: ConsumptionPoint[] = Array.from(hourlyMap.values()).sort((a, b) =>
+    a.from.localeCompare(b.from),
+  );
 
   const rawProd: any[] = home.dailyProduction?.nodes ?? [];
   const prodByDay = new Map<string, { production: number; profit: number }>();

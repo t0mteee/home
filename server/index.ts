@@ -273,6 +273,7 @@ async function buildLiveSnapshot(
     elpatronKwhToday: elpatronHist.elpatronKwhToday,
     recentElpatronEvents: elpatronHist.recentElpatronEvents,
   };
+  nibe.history = elpatronTracker.getHistory();
 
   // Enrich Growatt inverter device with local ShineWiFi/Grott real-time watts if configured
   const mergedDevices = dataApiDevices.map((d) => {
@@ -860,7 +861,7 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-// Background 5-minute loop: record NIBE elpatron history & run Autopilot if enabled
+// Background 2-minute loop: record 24h NIBE history & run Autopilot if enabled
 setInterval(async () => {
   if (demoModeForced) return;
   try {
@@ -877,7 +878,7 @@ setInterval(async () => {
   } catch {
     // non-fatal background loop error
   }
-}, 5 * 60_000);
+}, 2 * 60_000);
 
 // Start server
 const host = '0.0.0.0';

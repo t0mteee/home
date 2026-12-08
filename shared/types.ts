@@ -21,6 +21,8 @@ export interface ConsumptionPoint {
   to: string;
   consumption: number | null;
   cost: number | null;
+  production?: number | null;
+  profit?: number | null;
   unitPrice: number | null;
   currency: string;
 }
@@ -133,6 +135,19 @@ export interface NibeSettingsOverview {
   recentElpatronEvents: NibeElpatronEvent[];
 }
 
+export interface NibeHistorySample {
+  t: string;
+  compressorHz: number | null;
+  electricalAdditionKw: number | null;
+  degreeMinutes: number | null;
+  indoorTemp: number | null;
+  outdoorTemp: number | null;
+  hotWaterTemp: number | null;
+  supplyTemp: number | null;
+  returnTemp: number | null;
+  indoorHumidity: number | null;
+}
+
 export interface NibeTelemetry {
   source: 'nibe_modbus' | 'myuplink' | 'nibe_hybrid' | 'tibber_data_api' | 'demo' | 'unconfigured';
   connected: boolean;
@@ -156,6 +171,7 @@ export interface NibeTelemetry {
   moreHotWaterHours: number | null;
   operatingMode: string | null;
   settings?: NibeSettingsOverview;
+  history?: NibeHistorySample[];
   lastUpdated: string | null;
   error?: string;
 }
@@ -185,6 +201,13 @@ export interface SolarForecast {
   error?: string;
 }
 
+export interface GridRewardEvent {
+  startedAt: string;
+  endedAt: string | null;
+  durationMinutes: number;
+  reason: string | null;
+}
+
 export interface TibberGridRewards {
   configured: boolean;
   connected: boolean;
@@ -195,6 +218,7 @@ export interface TibberGridRewards {
   rewardAllTime: number | null;
   currency: string;
   flexDevices: string[];
+  events: GridRewardEvent[];
   lastUpdated: string | null;
   error?: string;
 }

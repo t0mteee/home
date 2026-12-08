@@ -218,6 +218,35 @@ export function EvChargingCard({
             )}
           </div>
         )}
+
+        {gridRewards.configured && (
+          <div className="gr-history-block">
+            <span className="gr-history-title">Grid Rewards-historik (loggade tillfällen)</span>
+            {gridRewards.events && gridRewards.events.length > 0 ? (
+              <div className="elpatron-event-list">
+                {gridRewards.events.slice(0, 4).map((ev) => (
+                  <div className="elpatron-event-row" key={`${ev.startedAt}-${ev.durationMinutes}`}>
+                    <div>
+                      <strong>{ev.reason || 'Stödtjänst'}</strong>
+                      <span className="device-meta">
+                        {' '}
+                        · {new Date(ev.startedAt).toLocaleDateString('sv-SE', { month: 'short', day: 'numeric' })}{' '}
+                        {formatTimeHM(ev.startedAt)}
+                        {ev.endedAt ? `–${formatTimeHM(ev.endedAt)}` : ' (pågår nu)'}
+                      </span>
+                    </div>
+                    <span className="device-pill">{ev.durationMinutes} min</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="device-meta">
+                Tibber exponerar tyvärr inte äldre Grid Rewards-historik via API:t — panelen loggar
+                nu automatiskt varje nytt stödtjänst-tillfälle och månadsintäkt framåt.
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {cheapestWindow && (

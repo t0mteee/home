@@ -295,28 +295,47 @@ export class MyUplinkClient {
     };
 
     const system = sysJson.systems?.[0];
-    const device = system?.devices?.[0];
-    if (!device?.id) {
+    const allDevices = system?.devices ?? [];
+    const primaryDevice = allDevices[0];
+    if (!primaryDevice?.id) {
       throw new Error('Hittade ingen NIBE-enhet på myUplink-kontot.');
     }
 
-    const pointsResp = await fetch(
-      `${MYUPLINK_API_BASE}/v2/devices/${encodeURIComponent(device.id)}/points`,
-      { headers },
-    );
-    if (!pointsResp.ok) {
-      throw new Error(`myUplink /points HTTP ${pointsResp.status}`);
+    // Fetch points from ALL devices in the system (heat pump + wireless THS/RMU accessories!)
+    const allPoints: MyUplinkPoint[] = [];
+    for (const dev of allDevices) {
+      if (!dev?.id) continue;
+      try {
+        const pointsResp = await fetch(
+          `${MYUPLINK_API_BASE}/v2/devices/${encodeURIComponent(dev.id)}/points`,
+          { headers },
+        );
+        if (!pointsResp.ok) continue;
+        const pts = (await pointsResp.json()) as MyUplinkPoint[];
+        if (Array.isArray(pts)) {
+          for (const pt of pts) {
+            allPoints.push({
+              ...pt,
+              category: pt.category || dev.product?.name || undefined,
+            });
+          }
+        }
+      } catch {
+        // continue with remaining devices
+      }
     }
 
-    const points = (await pointsResp.json()) as MyUplinkPoint[];
-    this.lastRawPoints = Array.isArray(points) ? points : [];
+    const device = primaryDevice;
+    this.lastRawPoints = allPoints;
 
     // NOTE: Only use verified myUplink 4/5-digit parameter IDs + strict name/unit matching
     // (never small Modbus register numbers like 8 or 11 which mean different things in myUplink!)
     const indoorHumidityPt = findPoint(this.lastRawPoints, {
-      ids: ['13641', '13640', '40942', '40943', '40944'],
-      namePatterns: [/relative\s*humidity|relativ\s*luftfukt|luftfuktighet|humidity|\bths\b/i],
-      excludePatterns: [/fan|fläkt|pump|speed|hastighet|pwm|valve/i],
+      ids: ['13641', '13640', '40942', '40943', '40944', '2221', '2222'],
+      namePatterns: [
+        /relative\s*humidity|relativ\s*luftfukt|luftfuktighet|indoor\s*humidity|room\s*humidity|humidity|\bfukt\b|\bths\b|\brhu\b/i,
+      ],
+      excludePatterns: [/fan|fläkt|pump|speed|hastighet|pwm|valve|ventil|battery|batteri|signal|rssi/i],
       unitFilter: /%|rh/i,
       valueCheck: (v) => v >= 5 && v <= 100,
     });

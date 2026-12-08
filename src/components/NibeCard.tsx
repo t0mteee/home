@@ -4,6 +4,7 @@ import {
   Droplets,
   Flame,
   Lightbulb,
+  LineChart,
   Link2,
   Minus,
   Plus,
@@ -20,6 +21,7 @@ import type {
   PricePoint,
 } from '../../shared/types';
 import { formatTemp, formatTimeHM } from '../utils/format';
+import { NibeHistoryChart } from './NibeHistoryChart';
 
 interface NibeCardProps {
   nibe: NibeTelemetry;
@@ -31,7 +33,7 @@ interface NibeCardProps {
   onRefresh: () => void;
 }
 
-type NibeTab = 'overview' | 'elpatron' | 'autopilot';
+type NibeTab = 'overview' | 'charts' | 'elpatron' | 'autopilot';
 
 function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): NibeTip[] {
   const tips: NibeTip[] = [];
@@ -224,6 +226,17 @@ export function NibeCard({
           Översikt
         </button>
         <button
+          id="tab-nibe-charts"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'charts'}
+          className={activeTab === 'charts' ? 'active' : ''}
+          onClick={() => setActiveTab('charts')}
+        >
+          <LineChart size={13} />
+          Grafer
+        </button>
+        <button
           id="tab-nibe-elpatron"
           type="button"
           role="tab"
@@ -232,7 +245,7 @@ export function NibeCard({
           onClick={() => setActiveTab('elpatron')}
         >
           <Sliders size={13} />
-          Elpatron &amp; inställningar
+          Elpatron
         </button>
         <button
           id="tab-nibe-autopilot"
@@ -246,6 +259,13 @@ export function NibeCard({
           Autopilot {autopilot.config.enabled ? '· PÅ' : ''}
         </button>
       </div>
+
+      {activeTab === 'charts' && (
+        <NibeHistoryChart
+          samples={nibe.history ?? []}
+          startAdditionDm={startDm}
+        />
+      )}
 
       {activeTab === 'overview' && (
         <>

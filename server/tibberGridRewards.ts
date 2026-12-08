@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
-import type { TibberGridRewards } from '../shared/types.js';
+import type { GridRewardEvent, TibberGridRewards } from '../shared/types.js';
 import type { AppConfig } from './config.js';
 
 const APP_LOGIN_URL = 'https://app.tibber.com/v1/login.credentials';
@@ -43,21 +43,40 @@ interface PersistedJwt {
   fetchedAt: number;
 }
 
+interface PersistedGridRewardsHistory {
+  rewardCurrentMonth: number | null;
+  rewardAllTime: number | null;
+  currency: string;
+  activeEvent: { startedAt: string; reason: string | null } | null;
+  events: GridRewardEvent[];
+}
+
 export class TibberGridRewardsClient {
   private readonly config: AppConfig;
   private readonly jwtFile: string;
+  private readonly historyFile: string;
   private jwt: string | null = null;
   private jwtFetchedAt = 0;
   private ws: WebSocket | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private rateLimitedUntil = 0;
   private lastAttemptAt = 0;
+  private lastRewardQueryAt = 0;
+  private history: PersistedGridRewardsHistory = {
+    rewardCurrentMonth: null,
+    rewardAllTime: null,
+    currency: 'SEK',
+    activeEvent: null,
+    events: [],
+  };
   private latest: TibberGridRewards;
 
   constructor(config: AppConfig) {
     this.config = config;
     this.jwtFile = path.join(config.dataDir, 'tibber-app-jwt.json');
+    this.historyFile = path.join(config.dataDir, 'grid-rewards-history.json');
     this.loadPersistedJwt();
+    this.loadHistory();
     const configured = this.isConfigured();
     this.latest = {
       configured,
@@ -65,12 +84,79 @@ export class TibberGridRewardsClient {
       delivering: false,
       state: configured ? 'Ansluter…' : 'Ej konfigurerad',
       stateReason: null,
-      rewardCurrentMonth: null,
-      rewardAllTime: null,
-      currency: 'SEK',
+      rewardCurrentMonth: this.history.rewardCurrentMonth,
+      rewardAllTime: this.history.rewardAllTime,
+      currency: this.history.currency || 'SEK',
       flexDevices: [],
+      events: this.getEventsList(),
       lastUpdated: null,
     };
+  }
+
+  private loadHistory() {
+    try {
+      if (!fs.existsSync(this.historyFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.historyFile, 'utf-8')) as Partial<PersistedGridRewardsHistory>;
+      this.history = {
+        rewardCurrentMonth: typeof parsed.rewardCurrentMonth === 'number' ? parsed.rewardCurrentMonth : null,
+        rewardAllTime: typeof parsed.rewardAllTime === 'number' ? parsed.rewardAllTime : null,
+        currency: typeof parsed.currency === 'string' ? parsed.currency : 'SEK',
+        activeEvent: parsed.activeEvent ?? null,
+        events: Array.isArray(parsed.events) ? parsed.events.slice(0, 20) : [],
+      };
+    } catch {
+      // ignore
+    }
+  }
+
+  private saveHistory() {
+    try {
+      fs.mkdirSync(path.dirname(this.historyFile), { recursive: true });
+      fs.writeFileSync(this.historyFile, JSON.stringify(this.history, null, 2), 'utf-8');
+    } catch {
+      // ignore
+    }
+  }
+
+  private getEventsList(): GridRewardEvent[] {
+    const out: GridRewardEvent[] = [];
+    if (this.history.activeEvent) {
+      out.push({
+        startedAt: this.history.activeEvent.startedAt,
+        endedAt: null,
+        durationMinutes: Math.max(
+          1,
+          Math.round((Date.now() - Date.parse(this.history.activeEvent.startedAt)) / 60_000),
+        ),
+        reason: this.history.activeEvent.reason,
+      });
+    }
+    out.push(...this.history.events);
+    return out.slice(0, 8);
+  }
+
+  private recordDeliveringState(delivering: boolean, reason: string | null) {
+    const nowIso = new Date().toISOString();
+    if (delivering && !this.history.activeEvent) {
+      this.history.activeEvent = { startedAt: nowIso, reason };
+      this.saveHistory();
+    } else if (!delivering && this.history.activeEvent) {
+      const dur = Math.max(
+        1,
+        Math.round((Date.now() - Date.parse(this.history.activeEvent.startedAt)) / 60_000),
+      );
+      this.history.events = [
+        {
+          startedAt: this.history.activeEvent.startedAt,
+          endedAt: nowIso,
+          durationMinutes: dur,
+          reason: this.history.activeEvent.reason || reason,
+        },
+        ...this.history.events,
+      ].slice(0, 20);
+      this.history.activeEvent = null;
+      this.saveHistory();
+    }
   }
 
   private loadPersistedJwt() {
@@ -118,7 +204,7 @@ export class TibberGridRewardsClient {
   }
 
   getLatest(): TibberGridRewards {
-    return { ...this.latest };
+    return { ...this.latest, events: this.getEventsList() };
   }
 
   async resetAndRefresh(): Promise<TibberGridRewards> {
@@ -126,6 +212,7 @@ export class TibberGridRewardsClient {
     this.jwtFetchedAt = 0;
     this.rateLimitedUntil = 0;
     this.lastAttemptAt = 0;
+    this.lastRewardQueryAt = 0;
     try {
       if (fs.existsSync(this.jwtFile)) fs.unlinkSync(this.jwtFile);
     } catch {
@@ -150,10 +237,11 @@ export class TibberGridRewardsClient {
       delivering: false,
       state: configured ? 'Ansluter…' : 'Ej konfigurerad',
       stateReason: null,
-      rewardCurrentMonth: null,
-      rewardAllTime: null,
-      currency: 'SEK',
+      rewardCurrentMonth: this.history.rewardCurrentMonth,
+      rewardAllTime: this.history.rewardAllTime,
+      currency: this.history.currency || 'SEK',
       flexDevices: [],
+      events: this.getEventsList(),
       lastUpdated: null,
     };
     if (!configured) return this.getLatest();
@@ -233,21 +321,19 @@ export class TibberGridRewardsClient {
     }
 
     const now = Date.now();
-    // Respect 429 rate-limit cooldown strictly!
     if (now < this.rateLimitedUntil) {
       const minsLeft = Math.max(1, Math.ceil((this.rateLimitedUntil - now) / 60_000));
       return {
         ...this.latest,
+        events: this.getEventsList(),
         error: `Väntar ut Tibbers hastighetsgräns (provar igen om ~${minsLeft} min).`,
       };
     }
 
-    // Throttle normal refreshes to 15 min (and failed retries to 5 min) so we never trigger 429
     const minGap = this.latest.connected ? 15 * 60_000 : 5 * 60_000;
     if (!force && this.lastAttemptAt > 0 && now - this.lastAttemptAt < minGap) {
       return this.getLatest();
     }
-    // Even with force=true (e.g. clicking Refresh), don't hammer app.tibber.com more than once per 60s
     if (force && this.lastAttemptAt > 0 && now - this.lastAttemptAt < 60_000) {
       return this.getLatest();
     }
@@ -257,7 +343,6 @@ export class TibberGridRewardsClient {
     try {
       const token = await this.login();
 
-      // Single lightweight GraphQL query for home & EV names
       const homeData = await this.queryAppGql<{
         me?: {
           homes?: Array<{
@@ -293,6 +378,51 @@ export class TibberGridRewardsClient {
         .map((v) => v.shortName || v.name)
         .filter((x): x is string => Boolean(x));
 
+      // Gently attempt once per hour to fetch monthly/total reward summary (non-fatal if Tibber renamed field)
+      if (now - this.lastRewardQueryAt > 60 * 60_000) {
+        this.lastRewardQueryAt = now;
+        try {
+          const gr = await this.queryAppGql<{
+            me?: {
+              home?: {
+                gridRewards?: {
+                  currentMonthReward?: number;
+                  totalReward?: number;
+                  currency?: string;
+                };
+              };
+            };
+          }>(
+            token,
+            `query ($homeId: String!) {
+              me {
+                home(id: $homeId) {
+                  gridRewards {
+                    currentMonthReward
+                    totalReward
+                    currency
+                  }
+                }
+              }
+            }`,
+            { homeId: selected.id },
+          );
+          const info = gr?.me?.home?.gridRewards;
+          if (info) {
+            if (typeof info.currentMonthReward === 'number') {
+              this.history.rewardCurrentMonth = Number(info.currentMonthReward.toFixed(2));
+            }
+            if (typeof info.totalReward === 'number') {
+              this.history.rewardAllTime = Number(info.totalReward.toFixed(2));
+            }
+            if (info.currency) this.history.currency = info.currency;
+            this.saveHistory();
+          }
+        } catch {
+          // Optional query; WS subscription also delivers rewards
+        }
+      }
+
       this.latest = {
         ...this.latest,
         configured: true,
@@ -301,12 +431,15 @@ export class TibberGridRewardsClient {
           this.latest.state === 'Ansluter…' || this.latest.state === 'Kunde inte ansluta'
             ? 'Redo för Grid Rewards'
             : this.latest.state,
+        rewardCurrentMonth: this.history.rewardCurrentMonth,
+        rewardAllTime: this.history.rewardAllTime,
+        currency: this.history.currency || 'SEK',
         flexDevices: evNames.length ? evNames : this.latest.flexDevices,
+        events: this.getEventsList(),
         lastUpdated: new Date().toISOString(),
         error: undefined,
       };
 
-      // Live WebSocket pushes Grid Rewards state, reason, rewardCurrentMonth & rewardAllTime without HTTP polling!
       this.ensureWebSocket(token, selected.id);
       return this.getLatest();
     } catch (err) {
@@ -379,22 +512,33 @@ export class TibberGridRewardsClient {
             const delivering = Boolean(st.delivering);
             const rawState = typeof st.state === 'string' ? st.state : null;
             const rawReason = typeof st.reason === 'string' ? st.reason : null;
+            const reasonText = translateReason(rawReason);
+
+            this.recordDeliveringState(delivering, reasonText);
+
+            if (typeof st.rewardCurrentMonth === 'number') {
+              this.history.rewardCurrentMonth = Number(st.rewardCurrentMonth.toFixed(2));
+              this.saveHistory();
+            }
+            if (typeof st.rewardAllTime === 'number') {
+              this.history.rewardAllTime = Number(st.rewardAllTime.toFixed(2));
+              this.saveHistory();
+            }
+            if (typeof st.currency === 'string') {
+              this.history.currency = st.currency;
+            }
+
             this.latest = {
               ...this.latest,
               configured: true,
               connected: true,
               delivering,
               state: translateState(rawState, delivering),
-              stateReason: translateReason(rawReason),
-              rewardCurrentMonth:
-                typeof st.rewardCurrentMonth === 'number'
-                  ? Number(st.rewardCurrentMonth.toFixed(2))
-                  : this.latest.rewardCurrentMonth,
-              rewardAllTime:
-                typeof st.rewardAllTime === 'number'
-                  ? Number(st.rewardAllTime.toFixed(2))
-                  : this.latest.rewardAllTime,
-              currency: typeof st.currency === 'string' ? st.currency : this.latest.currency,
+              stateReason: reasonText,
+              rewardCurrentMonth: this.history.rewardCurrentMonth,
+              rewardAllTime: this.history.rewardAllTime,
+              currency: this.history.currency || 'SEK',
+              events: this.getEventsList(),
               lastUpdated: new Date().toISOString(),
               error: undefined,
             };

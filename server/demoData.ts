@@ -256,6 +256,23 @@ export function getDemoSnapshot(
       ],
     },
     lastUpdated: now.toISOString(),
+    history: Array.from({ length: 48 }, (_, idx) => {
+      const sampleTime = new Date(now.getTime() - (47 - idx) * 30 * 60_000);
+      const wave = Math.sin(idx * 0.35);
+      const elp = idx >= 12 && idx <= 14 ? 2.0 : 0;
+      return {
+        t: sampleTime.toISOString(),
+        compressorHz: Math.round(72 + wave * 22),
+        electricalAdditionKw: elp,
+        degreeMinutes: Math.round(-440 + wave * 150 - (elp > 0 ? 180 : 0)),
+        indoorTemp: Number((21.2 + wave * 0.3).toFixed(1)),
+        outdoorTemp: Number((-1.2 + Math.cos(idx * 0.2) * 1.4).toFixed(1)),
+        hotWaterTemp: Number((52.5 + Math.sin(idx * 0.5) * 2.2).toFixed(1)),
+        supplyTemp: Number((31.6 + wave * 1.8).toFixed(1)),
+        returnTemp: Number((27.7 + wave * 1.4).toFixed(1)),
+        indoorHumidity: Number((41.8 + wave * 1.2).toFixed(1)),
+      };
+    }),
   };
 
   const devices: ConnectedDevice[] = [
@@ -354,6 +371,14 @@ export function getDemoSnapshot(
     rewardAllTime: 412.8,
     currency: 'SEK',
     flexDevices: ['XPENG G6', 'Zaptec Go'],
+    events: [
+      {
+        startedAt: new Date(today.getTime() - 10 * 3600_000).toISOString(),
+        endedAt: new Date(today.getTime() - 9.5 * 3600_000).toISOString(),
+        durationMinutes: 30,
+        reason: 'Överskott i nätet (belönad laddning)',
+      },
+    ],
     lastUpdated: now.toISOString(),
   };
 

@@ -50,11 +50,11 @@ export function PriceConsumptionChart({
     return raw;
   }, [todayPrices, tomorrowPrices, showTomorrow, hasTomorrow, effectiveResolution, nativeResolution]);
 
-  // Index hourly consumption by hour ISO prefix (YYYY-MM-DDTHH)
+  // Index hourly consumption & solar export by hour key (YYYY-M-D-H)
   const consumptionByHour = useMemo(() => {
     const map = new Map<string, ConsumptionPoint>();
     for (const c of hourlyConsumption) {
-      if (c.consumption != null) {
+      if (c.consumption != null || c.production != null) {
         const d = new Date(c.from);
         const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
         map.set(key, c);
@@ -62,6 +62,19 @@ export function PriceConsumptionChart({
     }
     return map;
   }, [hourlyConsumption]);
+
+  const latestMeterHourLabel = useMemo(() => {
+    const todayDate = todayPrices[0] ? new Date(todayPrices[0].startsAt).getDate() : -1;
+    let latestMs = 0;
+    for (const c of hourlyConsumption) {
+      if (c.consumption == null && c.production == null) continue;
+      const d = new Date(c.from);
+      if (d.getDate() === todayDate && d.getTime() > latestMs) {
+        latestMs = d.getTime();
+      }
+    }
+    return latestMs > 0 ? formatTimeHM(new Date(latestMs + 3600_000).toISOString()) : null;
+  }, [hourlyConsumption, todayPrices]);
 
   const nowMs = Date.now();
   const slotMs = effectiveResolution === 'QUARTER_HOURLY' ? 15 * 60 * 1000 : 60 * 60 * 1000;
@@ -84,8 +97,9 @@ export function PriceConsumptionChart({
     for (const p of series) {
       const d = new Date(p.startsAt);
       const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
-      const c = consumptionByHour.get(key)?.consumption;
-      if (c && c > max) max = c;
+      const entry = consumptionByHour.get(key);
+      if (entry?.consumption && entry.consumption > max) max = entry.consumption;
+      if (entry?.production && entry.production > max) max = entry.production;
     }
     return max * 1.15;
   }, [series, consumptionByHour]);
@@ -133,27 +147,36 @@ export function PriceConsumptionChart({
     y: padTop + plotH * (1 - t),
   }));
 
-  // Consumption polyline points (one per hour slot where we have data)
-  const consumptionPolyline = useMemo(() => {
-    if (!showConsumption || !series.length) return [];
-    const pts: Array<{ x: number; y: number; kwh: number }> = [];
+  // Consumption & Solar Export polyline points (one per hour slot where we have data)
+  const { consumptionPolyline, productionPolyline } = useMemo(() => {
+    if (!showConsumption || !series.length) {
+      return { consumptionPolyline: [], productionPolyline: [] };
+    }
+    const consPts: Array<{ x: number; y: number; kwh: number }> = [];
+    const prodPts: Array<{ x: number; y: number; kwh: number }> = [];
     const seenHours = new Set<string>();
     series.forEach((p, idx) => {
       const d = new Date(p.startsAt);
       const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
       if (seenHours.has(key)) return;
       const entry = consumptionByHour.get(key);
-      if (entry && entry.consumption != null) {
-        seenHours.add(key);
-        // Center point across the hour's bars
-        const spanSlots = effectiveResolution === 'QUARTER_HOURLY' ? 4 : 1;
-        const centerIdx = Math.min(series.length - 1, idx + (spanSlots - 1) / 2);
-        const x = padLeft + centerIdx * barStep + barW / 2;
+      if (!entry) return;
+      seenHours.add(key);
+
+      const spanSlots = effectiveResolution === 'QUARTER_HOURLY' ? 4 : 1;
+      const centerIdx = Math.min(series.length - 1, idx + (spanSlots - 1) / 2);
+      const x = padLeft + centerIdx * barStep + barW / 2;
+
+      if (entry.consumption != null) {
         const y = padTop + plotH * (1 - Math.min(1, entry.consumption / maxConsumption));
-        pts.push({ x, y, kwh: entry.consumption });
+        consPts.push({ x, y, kwh: entry.consumption });
+      }
+      if (entry.production != null && entry.production > 0.01) {
+        const y = padTop + plotH * (1 - Math.min(1, entry.production / maxConsumption));
+        prodPts.push({ x, y, kwh: entry.production });
       }
     });
-    return pts;
+    return { consumptionPolyline: consPts, productionPolyline: prodPts };
   }, [showConsumption, series, consumptionByHour, effectiveResolution, barStep, barW, plotH, maxConsumption]);
 
   const hoveredItem = hoveredIndex != null ? series[hoveredIndex] : null;
@@ -266,8 +289,16 @@ export function PriceConsumptionChart({
             )}
             {hoveredConsumption?.consumption != null && (
               <div className="chart-tooltip-row">
-                <span>Förbrukning (timme)</span>
+                <span>Köpt el (timme)</span>
                 <strong>{formatKwh(hoveredConsumption.consumption, 2)}</strong>
+              </div>
+            )}
+            {hoveredConsumption?.production != null && hoveredConsumption.production > 0 && (
+              <div className="chart-tooltip-row">
+                <span>Såld solel (timme)</span>
+                <strong style={{ color: 'var(--tone-good)' }}>
+                  +{formatKwh(hoveredConsumption.production, 2)}
+                </strong>
               </div>
             )}
           </div>
@@ -409,6 +440,36 @@ export function PriceConsumptionChart({
             </g>
           )}
 
+          {/* Overlaid hourly solar export (production) line/dots */}
+          {productionPolyline.length >= 1 && (
+            <g pointerEvents="none">
+              {productionPolyline.length >= 2 && (
+                <path
+                  d={productionPolyline
+                    .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+                    .join(' ')}
+                  fill="none"
+                  stroke="var(--tone-good)"
+                  strokeWidth="2.2"
+                  strokeDasharray="5 3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {productionPolyline.map((pt, i) => (
+                <circle
+                  key={`prod-${i}`}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r="3.5"
+                  fill="var(--tone-good)"
+                  stroke="var(--surface)"
+                  strokeWidth="1.5"
+                />
+              ))}
+            </g>
+          )}
+
           {/* X-axis time ticks */}
           {series.map((p, idx) => {
             const d = new Date(p.startsAt);
@@ -465,11 +526,21 @@ export function PriceConsumptionChart({
                 className="legend-swatch"
                 style={{ background: 'var(--ink)', height: 2, borderRadius: 2 }}
               />
-              Faktisk förbrukning (kWh/h)
+              Köpt (kWh/h)
+            </span>
+          )}
+          {showConsumption && productionPolyline.length >= 1 && (
+            <span className="legend-item">
+              <span
+                className="legend-swatch"
+                style={{ background: 'var(--tone-good)', height: 2.5, borderRadius: 2 }}
+              />
+              Såld solel (kWh/h)
             </span>
           )}
         </div>
         <span className="mono">
+          {latestMeterHourLabel ? `Mätdata t.o.m. ${latestMeterHourLabel} · ` : ''}
           Enhet: {priceUnit === 'ore' ? 'öre/kWh' : 'kr/kWh'}
         </span>
       </div>
