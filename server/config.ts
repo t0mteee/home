@@ -160,7 +160,7 @@ export function loadConfig(): AppConfig {
       saved.homeConnectRedirectUri,
       (
         process.env.HOME_CONNECT_REDIRECT_URI ??
-        'http://192.168.1.100:3050/api/auth/homeconnect/callback'
+        'http://192-168-1-100.nip.io:3050/api/auth/homeconnect/callback'
       ).trim(),
     ),
     growattGrottUrl: pickStr(

@@ -1131,6 +1131,41 @@ app.post('/api/auth/homeconnect/disconnect', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/auth/homeconnect/exchange', async (req, res) => {
+  const raw = typeof req.body?.input === 'string' ? req.body.input.trim() : '';
+  if (!raw) {
+    res.status(400).json({ ok: false, error: 'Klistra in hela adressen (eller koden) från webbläsaren.' });
+    return;
+  }
+
+  let code = raw;
+  let state = '';
+  try {
+    if (raw.includes('code=')) {
+      const parsed = new URL(raw.startsWith('http') ? raw : `https://dummy.local/?${raw.replace(/^\?/, '')}`);
+      code = parsed.searchParams.get('code') ?? '';
+      state = parsed.searchParams.get('state') ?? '';
+    }
+  } catch {
+    // fallback: treat raw as bare authorization code
+  }
+
+  if (!code) {
+    res.status(400).json({ ok: false, error: 'Hittade ingen code=-parameter i länken.' });
+    return;
+  }
+
+  try {
+    await homeConnectClient.handleCallback(code, state);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Kunde inte byta ut koden mot en token.',
+    });
+  }
+});
+
 // Serve production Vite bundle when dist/ exists
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {

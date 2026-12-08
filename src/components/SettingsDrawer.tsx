@@ -122,6 +122,8 @@ export function SettingsDrawer({
   const [homeConnectClientId, setHomeConnectClientId] = useState('');
   const [homeConnectClientSecret, setHomeConnectClientSecret] = useState('');
   const [homeConnectRedirectUri, setHomeConnectRedirectUri] = useState('');
+  const [homeConnectManualInput, setHomeConnectManualInput] = useState('');
+  const [exchangingHc, setExchangingHc] = useState(false);
   const [solarLocationLabel, setSolarLocationLabel] = useState('Fjärås');
   const [solarLat, setSolarLat] = useState('57.4591');
   const [solarLon, setSolarLon] = useState('12.1751');
@@ -707,15 +709,122 @@ export function SettingsDrawer({
                   Koppla från Siemens Home Connect
                 </button>
               ) : (
-                status.homeConnectConfigured && (
-                  <a
-                    href="/api/auth/homeconnect/login"
-                    className="icon-btn is-primary"
-                    style={{ textDecoration: 'none', justifyContent: 'center' }}
-                  >
-                    <Link2 size={14} />
-                    Koppla Siemens Home Connect nu
-                  </a>
+                (status.homeConnectConfigured ||
+                  (homeConnectClientId.trim() &&
+                    (homeConnectClientSecret.trim() || serverSettings?.hasHomeConnectClientSecret))) && (
+                  <>
+                    <button
+                      type="button"
+                      className="icon-btn is-primary"
+                      style={{ justifyContent: 'center' }}
+                      disabled={savingKeys}
+                      onClick={async () => {
+                        const patch: UiSettingsUpdate = {
+                          homeConnectClientId,
+                          homeConnectRedirectUri,
+                        };
+                        if (homeConnectClientSecret.trim()) {
+                          patch.homeConnectClientSecret = homeConnectClientSecret.trim();
+                        }
+                        setSavingKeys(true);
+                        setSaveFeedback(null);
+                        try {
+                          const res = await fetch('/api/settings', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(patch),
+                          });
+                          if (!res.ok) {
+                            setSaveFeedback({
+                              tone: 'warn',
+                              text: 'Kunde inte spara Home Connect-inställningar före inloggning.',
+                            });
+                            return;
+                          }
+                          if (!homeConnectRedirectUri.includes('/api/auth/homeconnect/callback')) {
+                            window.open('/api/auth/homeconnect/login', '_blank');
+                          } else {
+                            window.location.href = '/api/auth/homeconnect/login';
+                          }
+                        } catch {
+                          setSaveFeedback({ tone: 'warn', text: 'Nätverksfel vid sparning.' });
+                        } finally {
+                          setSavingKeys(false);
+                        }
+                      }}
+                    >
+                      <Link2 size={14} />
+                      Spara &amp; koppla Siemens Home Connect
+                    </button>
+
+                    <div className="subtle-hint" style={{ marginTop: 4 }}>
+                      <span>
+                        Tips: Använder du <code>https://my.home-assistant.io/redirect/oauth</code>?
+                        Klistra in hela adressen du hamnar på efter inloggning (innehåller{' '}
+                        <code>?code=...</code>) nedan så kopplas kontot direkt:
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="field-input-full"
+                        type="text"
+                        autoComplete="off"
+                        placeholder="https://my.home-assistant.io/redirect/oauth?code=..."
+                        value={homeConnectManualInput}
+                        onChange={(e) => setHomeConnectManualInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ whiteSpace: 'nowrap' }}
+                        disabled={exchangingHc || !homeConnectManualInput.trim()}
+                        onClick={async () => {
+                          setExchangingHc(true);
+                          setSaveFeedback(null);
+                          try {
+                            // Make sure current redirectUri is saved first so token exchange matches
+                            const patch: UiSettingsUpdate = {
+                              homeConnectClientId,
+                              homeConnectRedirectUri,
+                            };
+                            if (homeConnectClientSecret.trim()) {
+                              patch.homeConnectClientSecret = homeConnectClientSecret.trim();
+                            }
+                            await fetch('/api/settings', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify(patch),
+                            });
+                            const res = await fetch('/api/auth/homeconnect/exchange', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ input: homeConnectManualInput }),
+                            });
+                            const json = (await res.json()) as { ok?: boolean; error?: string };
+                            if (!res.ok || !json.ok) {
+                              setSaveFeedback({
+                                tone: 'warn',
+                                text: json.error || 'Kunde inte slutföra kopplingen.',
+                              });
+                            } else {
+                              setHomeConnectManualInput('');
+                              setSaveFeedback({
+                                tone: 'good',
+                                text: 'Siemens Home Connect är nu kopplat! Vitvaror hämtas.',
+                              });
+                              onSettingsSaved();
+                            }
+                          } catch {
+                            setSaveFeedback({ tone: 'warn', text: 'Nätverksfel.' });
+                          } finally {
+                            setExchangingHc(false);
+                          }
+                        }}
+                      >
+                        {exchangingHc ? 'Kopplar…' : 'Slutför'}
+                      </button>
+                    </div>
+                  </>
                 )
               )}
             </div>
