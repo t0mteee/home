@@ -324,8 +324,8 @@ async function buildLiveSnapshot(
     };
   }
 
-  // Record elpatron sample for persistent activation history
-  elpatronTracker.recordSample(nibe);
+  // Record elpatron & Heating/Hot-Water energy/cost sample for persistent daily history
+  elpatronTracker.recordSample(nibe, gqlData?.currentPrice?.total ?? null);
   const elpatronHist = elpatronTracker.getSummary();
 
   // Build NIBE settings & elpatron overview
@@ -369,6 +369,7 @@ async function buildLiveSnapshot(
   };
   nibe.history = elpatronTracker.getHistory();
   nibe.historyLong = elpatronTracker.getLongHistory();
+  nibe.energyBreakdown = elpatronTracker.getEnergyOverview(nibe);
 
   // Enrich Growatt inverter device with local ShineWiFi/Grott real-time watts if configured
   const mergedDevices = dataApiDevices.map((d) => {

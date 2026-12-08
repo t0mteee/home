@@ -2458,6 +2458,225 @@ select {
   line-height: 1.4;
 }
 
+/* NIBE Heating vs Hot Water Energy Breakdown */
+.nibe-energy-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nibe-energy-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.nibe-energy-kpi {
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nibe-energy-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.nibe-energy-kpi strong {
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.nibe-energy-kpi-sub {
+  font-size: 0.7rem;
+  color: var(--ink-secondary);
+}
+
+.nibe-split-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nibe-split-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-inset);
+  gap: 2px;
+}
+
+.nibe-split-seg {
+  height: 100%;
+  transition: width 0.35s ease;
+}
+
+.nibe-split-seg.is-heat,
+.nibe-energy-seg.is-heat {
+  background: var(--accent);
+}
+
+.nibe-split-seg.is-hw,
+.nibe-energy-seg.is-hw {
+  background: var(--tone-warn);
+}
+
+.nibe-split-seg.is-standby,
+.nibe-energy-seg.is-standby {
+  background: var(--border-strong);
+}
+
+.nibe-energy-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 146px;
+  padding: 10px 8px 6px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+}
+
+.nibe-energy-col {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  cursor: pointer;
+  opacity: 0.84;
+  transition: opacity var(--transition-fast);
+}
+
+.nibe-energy-col:hover,
+.nibe-energy-col.is-selected {
+  opacity: 1;
+}
+
+.nibe-energy-bar-val {
+  font-size: 0.64rem;
+  color: var(--ink-muted);
+}
+
+.nibe-energy-col.is-selected .nibe-energy-bar-val {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.nibe-energy-bar-track {
+  width: 100%;
+  max-width: 28px;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+}
+
+.nibe-energy-bar-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 5px 5px 2px 2px;
+  overflow: hidden;
+  gap: 1px;
+}
+
+.nibe-energy-col.is-selected .nibe-energy-bar-stack {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.nibe-energy-day-label {
+  font-size: 0.66rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.nibe-energy-table-wrap {
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.nibe-energy-table-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1fr 1fr;
+  gap: 8px;
+  padding: 7px 11px;
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+  border-top: 1px solid var(--border);
+  align-items: center;
+  cursor: pointer;
+}
+
+.nibe-energy-table-row:first-child {
+  border-top: none;
+}
+
+.nibe-energy-table-row.is-head {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.nibe-energy-table-row.is-selected {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.nibe-energy-row-day {
+  font-weight: 600;
+  color: var(--ink);
+  text-transform: capitalize;
+}
+
+.nibe-today-energy-strip {
+  appearance: none;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: inherit;
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--transition-fast);
+}
+
+.nibe-today-energy-strip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid {
@@ -2523,8 +2742,15 @@ select {
   }
 
   .settings-mini-grid,
-  .grid-rewards-metrics {
-    grid-template-columns: repeat(2, 1fr);
+  .grid-rewards-metrics,
+  .nibe-energy-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nibe-energy-table-row {
+    font-size: 0.68rem;
+    gap: 5px;
+    padding: 6px 8px;
   }
 
   .flow-node {

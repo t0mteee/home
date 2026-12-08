@@ -311,6 +311,74 @@ export function getDemoSnapshot(
         indoorHumidity: Number((41.0 + dayWave * 2.5).toFixed(1)),
       };
     }),
+    energyBreakdown: (() => {
+      const days = Array.from({ length: 14 }, (_, idx) => {
+        const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (13 - idx));
+        const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+          dt.getDate(),
+        ).padStart(2, '0')}`;
+        const isToday = idx === 13;
+        const scale = isToday ? Math.max(0.35, now.getHours() / 24) : 1;
+        const heatingKwh = Number(((15.2 + Math.sin(idx * 0.9) * 3.8) * scale).toFixed(2));
+        const hotWaterKwh = Number(((3.4 + Math.cos(idx * 1.3) * 1.1) * scale).toFixed(2));
+        const standbyKwh = Number((1.1 * scale).toFixed(2));
+        const elpatronKwh = idx === 13 || idx === 10 ? Number((0.73 * scale).toFixed(2)) : 0;
+        const avgPrice = 0.95 + (idx % 4) * 0.14;
+        const heatingCostSek = Number((heatingKwh * avgPrice).toFixed(2));
+        const hotWaterCostSek = Number((hotWaterKwh * (avgPrice * 0.85)).toFixed(2));
+        const standbyCostSek = Number((standbyKwh * avgPrice).toFixed(2));
+        const elpatronCostSek = Number((elpatronKwh * (avgPrice * 1.25)).toFixed(2));
+        return {
+          date: key,
+          heatingKwh,
+          hotWaterKwh,
+          standbyKwh,
+          elpatronKwh,
+          totalKwh: Number((heatingKwh + hotWaterKwh + standbyKwh).toFixed(2)),
+          heatingCostSek,
+          hotWaterCostSek,
+          standbyCostSek,
+          elpatronCostSek,
+          totalCostSek: Number((heatingCostSek + hotWaterCostSek + standbyCostSek).toFixed(2)),
+          heatingMinutes: Math.round(780 * scale),
+          hotWaterMinutes: Math.round(145 * scale),
+        };
+      });
+      const last7 = days.slice(-7);
+      const last7DaysTotal = last7.reduce(
+        (acc, d) => ({
+          heatingKwh: Number((acc.heatingKwh + d.heatingKwh).toFixed(2)),
+          hotWaterKwh: Number((acc.hotWaterKwh + d.hotWaterKwh).toFixed(2)),
+          standbyKwh: Number((acc.standbyKwh + d.standbyKwh).toFixed(2)),
+          elpatronKwh: Number((acc.elpatronKwh + d.elpatronKwh).toFixed(2)),
+          totalKwh: Number((acc.totalKwh + d.totalKwh).toFixed(2)),
+          heatingCostSek: Number((acc.heatingCostSek + d.heatingCostSek).toFixed(2)),
+          hotWaterCostSek: Number((acc.hotWaterCostSek + d.hotWaterCostSek).toFixed(2)),
+          standbyCostSek: Number((acc.standbyCostSek + d.standbyCostSek).toFixed(2)),
+          elpatronCostSek: Number((acc.elpatronCostSek + d.elpatronCostSek).toFixed(2)),
+          totalCostSek: Number((acc.totalCostSek + d.totalCostSek).toFixed(2)),
+        }),
+        {
+          heatingKwh: 0,
+          hotWaterKwh: 0,
+          standbyKwh: 0,
+          elpatronKwh: 0,
+          totalKwh: 0,
+          heatingCostSek: 0,
+          hotWaterCostSek: 0,
+          standbyCostSek: 0,
+          elpatronCostSek: 0,
+          totalCostSek: 0,
+        },
+      );
+      return {
+        today: days[days.length - 1],
+        last7DaysTotal,
+        daily: days,
+        estimatedPowerW: 1345,
+        trackingSince: days[0].date,
+      };
+    })(),
   };
 
   const devices: ConnectedDevice[] = [

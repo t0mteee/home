@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   Bot,
   Droplets,
   Flame,
@@ -23,7 +24,8 @@ import type {
   NibeTip,
   PricePoint,
 } from '../../shared/types';
-import { formatTemp, formatTimeHM } from '../utils/format';
+import { formatKwh, formatSek, formatTemp, formatTimeHM } from '../utils/format';
+import { NibeEnergyView } from './NibeEnergyView';
 import { NibeHistoryChart } from './NibeHistoryChart';
 
 interface NibeCardProps {
@@ -36,7 +38,7 @@ interface NibeCardProps {
   onRefresh: () => void;
 }
 
-type NibeTab = 'overview' | 'charts' | 'elpatron' | 'autopilot';
+type NibeTab = 'overview' | 'charts' | 'energy' | 'elpatron' | 'autopilot';
 
 function buildNibeTips(nibe: NibeTelemetry, currentPrice: PricePoint | null): NibeTip[] {
   const tips: NibeTip[] = [];
@@ -301,6 +303,17 @@ export function NibeCard({
           Grafer
         </button>
         <button
+          id="tab-nibe-energy"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'energy'}
+          className={activeTab === 'energy' ? 'active' : ''}
+          onClick={() => setActiveTab('energy')}
+        >
+          <BarChart3 size={13} />
+          Energi
+        </button>
+        <button
           id="tab-nibe-elpatron"
           type="button"
           role="tab"
@@ -331,6 +344,8 @@ export function NibeCard({
           startAdditionDm={startDm}
         />
       )}
+
+      {activeTab === 'energy' && <NibeEnergyView energy={nibe.energyBreakdown} />}
 
       {activeTab === 'overview' && (
         <>
@@ -469,6 +484,28 @@ export function NibeCard({
                 </div>
               )}
             </div>
+          )}
+
+          {nibe.energyBreakdown && nibe.energyBreakdown.today.totalKwh > 0 && (
+            <button
+              type="button"
+              className="nibe-today-energy-strip"
+              onClick={() => setActiveTab('energy')}
+              title="Öppna Energi-fliken för dag för dag-historik"
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <strong style={{ color: 'var(--ink)' }}>Idag (NIBE):</strong>
+                <span className="mono" style={{ color: 'var(--accent)' }}>
+                  Värme {formatKwh(nibe.energyBreakdown.today.heatingKwh, 1)} (
+                  {formatSek(nibe.energyBreakdown.today.heatingCostSek, 1)})
+                </span>
+                <span className="mono" style={{ color: 'var(--tone-warn)' }}>
+                  Vatten {formatKwh(nibe.energyBreakdown.today.hotWaterKwh, 1)} (
+                  {formatSek(nibe.energyBreakdown.today.hotWaterCostSek, 1)})
+                </span>
+              </span>
+              <span style={{ color: 'var(--ink-muted)', fontSize: '0.72rem' }}>Dag för dag →</span>
+            </button>
           )}
 
           {nibe.connected && nibe.writable && (

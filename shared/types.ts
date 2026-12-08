@@ -147,6 +147,43 @@ export interface NibeHistorySample {
   supplyTemp: number | null;
   returnTemp: number | null;
   indoorHumidity: number | null;
+  mode?: 'heating' | 'hot_water' | 'standby';
+  powerW?: number;
+}
+
+export interface NibeDailyEnergy {
+  date: string; // YYYY-MM-DD (local date)
+  heatingKwh: number;
+  hotWaterKwh: number;
+  standbyKwh: number;
+  elpatronKwh: number;
+  totalKwh: number;
+  heatingCostSek: number;
+  hotWaterCostSek: number;
+  standbyCostSek: number;
+  elpatronCostSek: number;
+  totalCostSek: number;
+  heatingMinutes: number;
+  hotWaterMinutes: number;
+}
+
+export interface NibeEnergyOverview {
+  today: NibeDailyEnergy;
+  last7DaysTotal: {
+    heatingKwh: number;
+    hotWaterKwh: number;
+    standbyKwh: number;
+    elpatronKwh: number;
+    totalKwh: number;
+    heatingCostSek: number;
+    hotWaterCostSek: number;
+    standbyCostSek: number;
+    elpatronCostSek: number;
+    totalCostSek: number;
+  };
+  daily: NibeDailyEnergy[]; // Up to 30 recent days sorted ascending by date
+  estimatedPowerW: number;
+  trackingSince: string | null;
 }
 
 export interface NibeRoomSensor {
@@ -196,6 +233,7 @@ export interface NibeTelemetry {
   settings?: NibeSettingsOverview;
   history?: NibeHistorySample[];
   historyLong?: NibeHistorySample[]; // Hourly averages up to 30 days
+  energyBreakdown?: NibeEnergyOverview;
   lastUpdated: string | null;
   error?: string;
 }
