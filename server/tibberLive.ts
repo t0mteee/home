@@ -26,6 +26,8 @@ export class TibberPulseManager {
   private homeId = '';
   private wsUrl = '';
   private connected = false;
+  private connectedAt = 0;
+  private lastMessageAt = 0;
   private messageCount = 0;
   private lastError: string | null = null;
   private latest: LiveMeasurement | null = null;
@@ -33,6 +35,7 @@ export class TibberPulseManager {
   private listeners = new Set<LiveListener>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private ackTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempt = 0;
   private stopped = false;
 
@@ -150,8 +153,16 @@ export class TibberPulseManager {
     );
   }
 
-  public start(token: string, homeId: string, wsUrl: string): void {
-    if (this.token === token && this.homeId === homeId && this.ws) {
+  public start(token: string, homeId: string, wsUrl: string, forceReconnect = false): void {
+    const isHealthy =
+      this.token === token &&
+      this.homeId === homeId &&
+      this.wsUrl === wsUrl &&
+      this.ws != null &&
+      this.ws.readyState === WebSocket.OPEN &&
+      this.isConnected();
+
+    if (isHealthy && !forceReconnect) {
       return;
     }
     this.stop();
@@ -175,10 +186,14 @@ export class TibberPulseManager {
       clearTimeout(this.ackTimer);
       this.ackTimer = null;
     }
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
     if (this.ws) {
       try {
         this.ws.removeAllListeners();
-        this.ws.close();
+        this.ws.terminate();
       } catch {
         // ignore close errors
       }
@@ -187,7 +202,13 @@ export class TibberPulseManager {
   }
 
   public isConnected(): boolean {
-    return this.connected;
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    const now = Date.now();
+    // Require a fresh liveMeasurement within 90s (or within 60s of initial connect)
+    if (this.lastMessageAt > 0) {
+      return now - this.lastMessageAt < 90_000;
+    }
+    return now - this.connectedAt < 60_000;
   }
 
   public getMessageCount(): number {
@@ -253,10 +274,12 @@ export class TibberPulseManager {
               this.ackTimer = null;
             }
             this.connected = true;
+            this.connectedAt = Date.now();
             this.lastError = null;
             this.reconnectAttempt = 0;
             console.log('[TibberPulse] connection_ack received, subscribing to liveMeasurement');
             this.sendSubscribe(ws);
+            this.startWatchdog(ws);
           } else if (msg.type === 'ping') {
             ws.send(JSON.stringify({ type: 'pong', payload: msg.payload }));
           } else if (
@@ -283,6 +306,10 @@ export class TibberPulseManager {
           clearTimeout(this.ackTimer);
           this.ackTimer = null;
         }
+        if (this.watchdogTimer) {
+          clearInterval(this.watchdogTimer);
+          this.watchdogTimer = null;
+        }
         if (code !== 1000 && !this.lastError) {
           this.lastError = `Tibber Pulse frånkopplad (kod ${code}${reason ? `: ${reason}` : ''})`;
         }
@@ -304,6 +331,51 @@ export class TibberPulseManager {
     }
   }
 
+  private startWatchdog(ws: WebSocket): void {
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    this.watchdogTimer = setInterval(() => {
+      if (this.stopped || this.ws !== ws) {
+        if (this.watchdogTimer) {
+          clearInterval(this.watchdogTimer);
+          this.watchdogTimer = null;
+        }
+        return;
+      }
+
+      const now = Date.now();
+      const refTime = this.lastMessageAt > this.connectedAt ? this.lastMessageAt : this.connectedAt;
+      const silentMs = now - refTime;
+
+      if (silentMs >= 90_000) {
+        this.lastError = 'Tibber Pulse tystnade (>90s utan mätvärde) — återansluter...';
+        console.warn('[TibberPulse] Stale stream detected (>90s silent), terminating & reconnecting');
+        this.connected = false;
+        if (this.watchdogTimer) {
+          clearInterval(this.watchdogTimer);
+          this.watchdogTimer = null;
+        }
+        try {
+          ws.removeAllListeners();
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+        this.ws = null;
+        this.scheduleReconnect();
+      } else if (silentMs >= 45_000 && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'ping' }));
+          ws.ping();
+        } catch {
+          // ignore; next watchdog tick will terminate if still silent
+        }
+      }
+    }, 15_000);
+  }
+
   private sendSubscribe(ws: WebSocket): void {
     const query =
       'subscription ($homeId: ID!) { liveMeasurement(homeId: $homeId) { timestamp power powerProduction minPower averagePower maxPower accumulatedConsumption accumulatedCost accumulatedProduction currency currentL1 currentL2 currentL3 voltagePhase1 voltagePhase2 voltagePhase3 } }';
@@ -323,6 +395,8 @@ export class TibberPulseManager {
 
   private handleMeasurement(raw: any): void {
     this.messageCount += 1;
+    this.lastMessageAt = Date.now();
+    this.lastError = null;
     if (this.messageCount === 1) {
       console.log(`[TibberPulse] First live measurement received: ${raw.power} W`);
     }
@@ -363,7 +437,7 @@ export class TibberPulseManager {
   }
 
   private scheduleReconnect(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.reconnectTimer) return;
     const delay = Math.min(60_000, 5_000 * Math.pow(2, this.reconnectAttempt));
     this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 5);
     this.reconnectTimer = setTimeout(() => {

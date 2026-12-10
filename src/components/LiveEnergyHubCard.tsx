@@ -1,4 +1,5 @@
 import { Car, Coffee, Droplets, Flame, Home, Sun, Utensils, UtilityPole, Waves, Wind } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type {
   ConnectedDevice,
   ConsumptionPoint,
@@ -8,7 +9,7 @@ import type {
   NibeTelemetry,
   PowerSample,
 } from '../../shared/types';
-import { formatKwh, formatPower, formatSek } from '../utils/format';
+import { formatKwh, formatPower, formatSek, formatTimeHM } from '../utils/format';
 
 interface LiveEnergyHubCardProps {
   latest: LiveMeasurement | null;
@@ -91,6 +92,14 @@ function estimateNibePowerW(nibe: NibeTelemetry): number {
   return Math.round(compW + elpatronW);
 }
 
+function formatStaleAge(ageSec: number): string {
+  if (ageSec < 120) return `${ageSec}s`;
+  const mins = Math.round(ageSec / 60);
+  if (mins < 60) return `${mins} min`;
+  const hours = Math.round(mins / 60);
+  return `${hours} h`;
+}
+
 export function LiveEnergyHubCard({
   latest,
   history,
@@ -103,6 +112,28 @@ export function LiveEnergyHubCard({
   chargers,
   homeConnect,
 }: LiveEnergyHubCardProps) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const latestTsMs = latest?.timestamp ? Date.parse(latest.timestamp) : NaN;
+  const latestAgeSec = Number.isFinite(latestTsMs)
+    ? Math.max(0, Math.round((nowMs - latestTsMs) / 1000))
+    : null;
+  const isStale = !isDemo && latestAgeSec != null && latestAgeSec >= 60;
+  const isVeryStale = !isDemo && latestAgeSec != null && latestAgeSec >= 300;
+
+  const nowDt = new Date(nowMs);
+  const latestDt = Number.isFinite(latestTsMs) ? new Date(latestTsMs) : null;
+  const isLatestFromToday =
+    latestDt != null &&
+    latestDt.getFullYear() === nowDt.getFullYear() &&
+    latestDt.getMonth() === nowDt.getMonth() &&
+    latestDt.getDate() === nowDt.getDate();
+
   const appliances = homeConnect?.connected ? homeConnect.appliances : [];
   const hasAppliances = appliances.length > 0;
   const anyApplianceActive = appliances.some((a) => a.isActive);
@@ -115,16 +146,33 @@ export function LiveEnergyHubCard({
   const avgP = formatPower(latest?.averagePower);
   const maxP = formatPower(latest?.maxPower);
 
-  // Today's accumulated totals (prefer live Pulse accumulator, fall back to hourly sum)
-  const todayDate = new Date().getDate();
-  const todayHours = hourlyConsumption.filter((h) => new Date(h.from).getDate() === todayDate);
+  // Today's accumulated totals (ONLY trust Pulse accumulator if latest timestamp is actually from today!)
+  const todayHours = hourlyConsumption.filter((h) => {
+    const d = new Date(h.from);
+    return (
+      d.getFullYear() === nowDt.getFullYear() &&
+      d.getMonth() === nowDt.getMonth() &&
+      d.getDate() === nowDt.getDate()
+    );
+  });
+  const hourlyTodayKwh = todayHours.reduce((sum, h) => sum + (h.consumption ?? 0), 0);
+  const hourlyTodayCost = todayHours.reduce((sum, h) => sum + (h.cost ?? 0), 0);
+  const hourlyTodayExportKwh = todayHours.reduce((sum, h) => sum + (h.production ?? 0), 0);
+
   const todayKwh =
-    latest?.accumulatedConsumption ??
-    todayHours.reduce((sum, h) => sum + (h.consumption ?? 0), 0);
+    isLatestFromToday && latest?.accumulatedConsumption != null
+      ? latest.accumulatedConsumption
+      : hourlyTodayKwh;
   const todayCost =
-    latest?.accumulatedCost ??
-    todayHours.reduce((sum, h) => sum + (h.cost ?? 0), 0);
-  const todayExportKwh = latest?.accumulatedProduction ?? null;
+    isLatestFromToday && latest?.accumulatedCost != null
+      ? latest.accumulatedCost
+      : hourlyTodayCost;
+  const todayExportKwh =
+    isLatestFromToday && latest?.accumulatedProduction != null
+      ? latest.accumulatedProduction
+      : hourlyTodayExportKwh > 0
+        ? hourlyTodayExportKwh
+        : null;
 
   // Energy flow balance
   const rawInverterW = inverters[0]?.powerW ?? null;
@@ -173,6 +221,31 @@ export function LiveEnergyHubCard({
   const maxPhaseAmps = Math.max(...phases.map((p) => p.amps ?? 0));
   const fusePercent = mainFuseAmps > 0 ? Math.round((maxPhaseAmps / mainFuseAmps) * 100) : 0;
 
+  const liveBadgeTone = isVeryStale
+    ? 'alert'
+    : isStale
+      ? 'warn'
+      : fusePercent >= 85
+        ? 'alert'
+        : fusePercent >= 65
+          ? 'warn'
+          : pulseConnected || isDemo
+            ? 'good'
+            : 'neutral';
+
+  const liveBadgeText =
+    isVeryStale && latestAgeSec != null
+      ? `Fryst (${formatStaleAge(latestAgeSec)})`
+      : isStale && latestAgeSec != null
+        ? `Fördröjd (${formatStaleAge(latestAgeSec)})`
+        : fusePercent >= 85
+          ? `Hög faslast (${fusePercent}%)`
+          : pulseConnected
+            ? 'Live'
+            : isDemo
+              ? 'Demo'
+              : 'Väntar';
+
   return (
     <section className="panel" aria-label="Realtidseffekt, förbrukning och energiflöde">
       <div className="panel-header">
@@ -190,24 +263,21 @@ export function LiveEnergyHubCard({
               : `Självförsörjning ${selfSufficiency} %`}
           </span>
           <span
-            className={`tone-tag ${
-              fusePercent >= 85 ? 'alert' : fusePercent >= 65 ? 'warn' : pulseConnected || isDemo ? 'good' : 'neutral'
-            }`}
+            className={`tone-tag ${liveBadgeTone}`}
+            title={
+              latest?.timestamp
+                ? `Senaste Pulse-mätning: ${new Date(latest.timestamp).toLocaleString('sv-SE')}`
+                : undefined
+            }
           >
-            {fusePercent >= 85
-              ? `Hög faslast (${fusePercent}%)`
-              : pulseConnected
-                ? 'Live'
-                : isDemo
-                  ? 'Demo'
-                  : 'Väntar'}
+            {liveBadgeText}
           </span>
         </div>
       </div>
 
       {/* Top row: Big live reading + Today's consumption / cost / export */}
       <div className="live-hub-top">
-        <div className="big-reading">
+        <div className="big-reading" style={isStale ? { opacity: 0.62 } : undefined}>
           <span
             className="big-value"
             id="live-power-value"
@@ -237,6 +307,24 @@ export function LiveEnergyHubCard({
           )}
         </div>
       </div>
+
+      {isStale && latest?.timestamp && (
+        <div className="inline-note warn" style={{ fontSize: '0.75rem', padding: '6px 10px' }}>
+          <span>
+            Senaste Pulse-mätning kom{' '}
+            <strong>
+              {isLatestFromToday
+                ? `kl ${formatTimeHM(latest.timestamp)}`
+                : `${new Date(latest.timestamp).toLocaleDateString('sv-SE', {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                  })} kl ${formatTimeHM(latest.timestamp)}`}
+            </strong>{' '}
+            — återansluter automatiskt till Tibber Pulse…
+          </span>
+        </div>
+      )}
 
       {/* Animated Energy Flow */}
       <div className={`flow-canvas ${hasAppliances ? 'has-appliances' : 'flow-canvas-compact'}`}>

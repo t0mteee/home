@@ -93,6 +93,7 @@ async function buildLiveSnapshot(
           config.tibberAccessToken,
           gqlData.homeId,
           gqlData.websocketSubscriptionUrl,
+          forceRefresh && !pulseManager.isConnected(),
         );
       }
     } catch (err) {
@@ -474,7 +475,20 @@ async function buildLiveSnapshot(
   }
 
   // If there is still an unbilled gap today between last billing hour and current hour, distribute Pulse daily totals cleanly
-  if (latestLive && (latestLive.accumulatedConsumption != null || latestLive.accumulatedProduction != null)) {
+  // Guard: ONLY use latestLive.accumulated* when the measurement is actually from today and fresh (< 30 min old)!
+  const latestTsMs = latestLive?.timestamp ? Date.parse(latestLive.timestamp) : NaN;
+  const stockholmDayOf = (ms: number) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Stockholm' }).format(new Date(ms));
+  const latestLiveIsTodayAndFresh =
+    Number.isFinite(latestTsMs) &&
+    Date.now() - latestTsMs < 30 * 60_000 &&
+    stockholmDayOf(latestTsMs) === stockholmDayOf(Date.now());
+
+  if (
+    latestLive &&
+    latestLiveIsTodayAndFresh &&
+    (latestLive.accumulatedConsumption != null || latestLive.accumulatedProduction != null)
+  ) {
     const now = new Date();
     const todayY = now.getFullYear();
     const todayM = now.getMonth();
