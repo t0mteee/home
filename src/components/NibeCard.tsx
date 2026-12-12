@@ -933,7 +933,13 @@ export function NibeCard({
                   </strong>
                   <span className="device-meta">
                     Nu {Math.round(curDm)} GM · Startgräns {startDm} GM
-                    {nibe.settings?.startAdditionSource === 'default' ? ' (standard)' : ''}
+                    {nibe.settings?.startAdditionSource === 'modbus'
+                      ? ' (NIBE Modbus)'
+                      : nibe.settings?.startAdditionSource === 'myuplink'
+                        ? ' (myUplink)'
+                        : nibe.settings?.startAdditionSource === 'config'
+                          ? ' (inställning)'
+                          : ' (standard)'}
                   </span>
                 </div>
               </div>

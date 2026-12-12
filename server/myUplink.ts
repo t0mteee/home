@@ -459,12 +459,12 @@ export class MyUplinkClient {
       valueCheck: (v) => v >= 0 && v <= 25,
     });
 
-    // Start addition DM MUST be negative (e.g. -400..-1000). Ignore 0 (which means Auto DM on S-series).
+    // Start addition DM: may be negative (-1000) or positive relative magnitude (1000) on S-series. Ignore 0 (Auto DM).
     const startAddDmPt = findPoint(this.lastRawPoints, {
-      ids: ['47206'],
-      namePatterns: [/start\s*(of\s*)?addition|start\s*tillsats/i],
+      ids: ['679', '47206'],
+      namePatterns: [/relative\s*dm\s*start|start\s*(of\s*)?addition|start\s*tillsats/i],
       unitFilter: /dm|gm/i,
-      valueCheck: (v) => v <= -50 && v >= -2000,
+      valueCheck: (v) => (v <= -50 && v >= -3000) || (v >= 50 && v <= 3000),
     });
 
     const diffAddDmPt = findPoint(this.lastRawPoints, {

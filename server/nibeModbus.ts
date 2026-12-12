@@ -29,9 +29,11 @@ const REGISTERS: Record<string, RegisterDef> = {
   heatingCurve: { address: 26, fc: 3, scale: 1, signed: true }, // Heating curve
   curveOffset: { address: 30, fc: 3, scale: 1, signed: true }, // Curve offset (-10..+10)
   hotWaterDemand: { address: 56, fc: 3, scale: 1, signed: false }, // 0=Ekonomi, 1=Normal, 2=Lyx, 4=Smart
+  startCompressorDm: { address: 97, fc: 3, scale: 1, signed: true }, // Gradminuter start kompressor
   ventilationMode: { address: 104, fc: 3, scale: 1, signed: false }, // 0=Normal, 1..4=Hastighet 1..4
   fanSpeedNormalPct: { address: 109, fc: 3, scale: 1, signed: false }, // Normal fläkthastighet (%)
   airflowM3h: { address: 425, fc: 4, scale: 10, signed: true }, // Luftflöde (BP16, m³/h)
+  startAdditionDm: { address: 679, fc: 3, scale: 1, signed: true }, // Gradminuter start tillsats (M12676SV)
   moreHotWater: { address: 697, fc: 3, scale: 1, signed: false }, // 0=Off, 3=3h, 6=6h, 12=12h, 24=24h
   calculatedSupplyTemp: { address: 1017, fc: 4, scale: 10, signed: true }, // Beräknad framledning
   priority: { address: 1028, fc: 4, scale: 1, signed: false }, // 10=Off, 20=HW, 30=Heat, 40=Pool, 60=Cool
@@ -418,24 +420,31 @@ export async function readNibeModbus(
           ventilationMode,
           pumpSpeedPct,
           calculatedSupplyTemp,
-          settings: {
-            startAdditionDm: null,
-            startAdditionSource: 'default',
-            diffAdditionDm: null,
-            maxAdditionKw: null,
-            additionBlocked: null,
-            hotWaterDemand: hwDemandRaw,
-            hotWaterDemandLabel:
-              hwDemandRaw != null ? (HOT_WATER_DEMAND_LABELS[hwDemandRaw] ?? null) : null,
-            activeAdditionSteps: activeSteps,
-            additionHoursTotal: null,
-            additionHoursHeating: null,
-            additionHoursHotWater: null,
-            marginToAdditionDm: null,
-            elpatronMinutesToday: 0,
-            elpatronKwhToday: 0,
-            recentElpatronEvents: [],
-          },
+          settings: (() => {
+            const rawStartAdd = values.startAdditionDm;
+            const startAdditionDm =
+              rawStartAdd != null && Math.abs(rawStartAdd) >= 50 && Math.abs(rawStartAdd) <= 3000
+                ? -Math.abs(Math.round(rawStartAdd))
+                : null;
+            return {
+              startAdditionDm,
+              startAdditionSource: startAdditionDm != null ? ('modbus' as const) : ('default' as const),
+              diffAdditionDm: null,
+              maxAdditionKw: null,
+              additionBlocked: null,
+              hotWaterDemand: hwDemandRaw,
+              hotWaterDemandLabel:
+                hwDemandRaw != null ? (HOT_WATER_DEMAND_LABELS[hwDemandRaw] ?? null) : null,
+              activeAdditionSteps: activeSteps,
+              additionHoursTotal: null,
+              additionHoursHeating: null,
+              additionHoursHotWater: null,
+              marginToAdditionDm: null,
+              elpatronMinutesToday: 0,
+              elpatronKwhToday: 0,
+              recentElpatronEvents: [],
+            };
+          })(),
           lastUpdated: new Date().toISOString(),
         };
 

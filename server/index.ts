@@ -350,21 +350,32 @@ async function buildLiveSnapshot(
   const elpatronHist = elpatronTracker.getSummary();
 
   // Build NIBE settings & elpatron overview
+  const validModbusStart =
+    modbusNibe?.settings?.startAdditionDm != null &&
+    modbusNibe.settings.startAdditionDm <= -50 &&
+    modbusNibe.settings.startAdditionDm >= -3000
+      ? modbusNibe.settings.startAdditionDm
+      : null;
+  const rawMyUplinkStart = myUplinkData?.startAdditionDm ?? null;
   const validMyUplinkStart =
-    myUplinkData?.startAdditionDm != null && myUplinkData.startAdditionDm <= -50
-      ? myUplinkData.startAdditionDm
+    rawMyUplinkStart != null && Math.abs(rawMyUplinkStart) >= 50 && Math.abs(rawMyUplinkStart) <= 3000
+      ? -Math.abs(Math.round(rawMyUplinkStart))
       : null;
   const validConfigStart =
-    config.nibeStartAdditionDm != null && config.nibeStartAdditionDm <= -50
+    config.nibeStartAdditionDm != null &&
+    config.nibeStartAdditionDm <= -50 &&
+    config.nibeStartAdditionDm >= -3000
       ? config.nibeStartAdditionDm
       : null;
-  const startAddDm = validMyUplinkStart ?? validConfigStart ?? -700;
+  const startAddDm = validModbusStart ?? validMyUplinkStart ?? validConfigStart ?? -700;
   const startAddSource: NibeSettingsOverview['startAdditionSource'] =
-    validMyUplinkStart != null
-      ? 'myuplink'
-      : validConfigStart != null
-        ? 'config'
-        : 'default';
+    validModbusStart != null
+      ? 'modbus'
+      : validMyUplinkStart != null
+        ? 'myuplink'
+        : validConfigStart != null
+          ? 'config'
+          : 'default';
   const marginToAdditionDm =
     nibe.degreeMinutes != null && startAddDm < 0
       ? Math.max(0, Math.round(nibe.degreeMinutes - startAddDm))
