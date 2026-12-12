@@ -419,6 +419,7 @@ export default function App() {
             inverters={inverters}
             chargers={chargers}
             homeConnect={snapshot.homeConnect}
+            gridRewards={snapshot.gridRewards}
           />
         );
       case 'strategy':

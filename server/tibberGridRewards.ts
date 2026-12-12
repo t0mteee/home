@@ -9,32 +9,147 @@ const APP_GQL_URL = 'https://app.tibber.com/v4/gql';
 const APP_WS_URL = 'wss://app.tibber.com/v4/gql/ws';
 const APP_USER_AGENT = 'Tibber/24.12.0 (Android; HomeEnergy)';
 
-const STATE_TRANSLATIONS: Record<string, string> = {
-  DELIVERING: 'Levererar stödtjänst',
-  ACTIVE: 'Levererar stödtjänst',
-  AVAILABLE: 'Redo för Grid Rewards',
-  READY: 'Redo för Grid Rewards',
-  UNAVAILABLE: 'Ej tillgänglig',
-  PAUSED: 'Pausad',
-  DISABLED: 'Avstängd',
-};
+const GRID_REWARDS_SUBSCRIPTION = `
+subscription gridRewardsSubscription($homeId: String!) {
+  gridRewardStatus(homeId: $homeId) {
+    __typename
+    ...gridReward
+  }
+}
+fragment gridRewardState on GridRewardState {
+  __typename
+  ... on GridRewardAvailable { kind }
+  ... on GridRewardUnavailable { reasons }
+  ... on GridRewardDelivering { reason }
+}
+fragment gridRewardVehicle on GridRewardVehicle {
+  kind
+  vehicleId
+  shortName
+  make
+  imgUrl
+  isPluggedIn
+  isSmartChargingEnabled
+  state { __typename ...gridRewardState }
+}
+fragment gridRewardBattery on GridRewardBattery {
+  kind
+  batteryId
+  shortName
+  make
+  imgUrl
+  isSmartModeEnabled
+  state { __typename ...gridRewardState }
+}
+fragment gridReward on GridReward {
+  homeId
+  state { __typename ...gridRewardState }
+  rewardCurrency
+  rewardCurrentMonth
+  rewardAllTime
+  flexDevices {
+    __typename
+    ... on GridRewardVehicle { __typename ...gridRewardVehicle }
+    ... on GridRewardBattery { __typename ...gridRewardBattery }
+  }
+}
+`;
+
+interface RawGridRewardState {
+  __typename?: string;
+  kind?: string | null;
+  reason?: string | null;
+  reasons?: string[] | null;
+}
+
+interface RawFlexDevice {
+  __typename?: string;
+  shortName?: string | null;
+  make?: string | null;
+  isPluggedIn?: boolean | null;
+  isSmartChargingEnabled?: boolean | null;
+  isSmartModeEnabled?: boolean | null;
+  state?: RawGridRewardState | null;
+}
+
+interface RawGridRewardPayload {
+  homeId?: string;
+  state?: RawGridRewardState | null;
+  rewardCurrency?: string | null;
+  rewardCurrentMonth?: number | null;
+  rewardAllTime?: number | null;
+  flexDevices?: RawFlexDevice[] | null;
+}
 
 const REASON_TRANSLATIONS: Record<string, string> = {
   excess: 'Överskott i nätet (belönad laddning)',
   shortage: 'Effektbrist i nätet (pausar laddning)',
-  EXCESS: 'Överskott i nätet (belönad laddning)',
-  SHORTAGE: 'Effektbrist i nätet (pausar laddning)',
+  frequency: 'Frekvensbalansering (FCR/FFR)',
+  power_grid_balance: 'Balanserar elnätet',
+  charging_on_hold: 'Redo — väntar på stödtjänstsignal',
+  smart_charging: 'Smartladdning aktiv',
+  no_plugged_in_vehicles: 'Ingen elbil inkopplad',
+  no_connected_devices: 'Ingen inkopplad enhet',
+  smart_charging_disabled: 'Smartladdning är avstängd',
+  outside_departure_window: 'Utanför avresetid',
+  battery_full: 'Batteriet är fulladdat',
+  vehicle_not_at_home: 'Bilen är inte hemma',
+  offline: 'Enhet offline',
 };
 
-function translateState(raw: string | null | undefined, delivering: boolean): string {
-  if (delivering) return 'Levererar stödtjänst';
-  if (!raw) return 'Ansluten';
-  return STATE_TRANSLATIONS[raw.toUpperCase()] ?? raw;
+function translateToken(raw: string): string {
+  const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (REASON_TRANSLATIONS[norm]) return REASON_TRANSLATIONS[norm];
+  // Convert UPPER_SNAKE_CASE or CamelCase to readable text
+  return raw
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/^./, (c) => c.toUpperCase());
 }
 
-function translateReason(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  return REASON_TRANSLATIONS[raw] ?? REASON_TRANSLATIONS[raw.toLowerCase()] ?? raw;
+function parseGridRewardState(raw: RawGridRewardState | null | undefined): {
+  delivering: boolean;
+  stateLabel: string;
+  reasonText: string | null;
+} {
+  const typename = raw?.__typename ?? '';
+  if (typename === 'GridRewardDelivering') {
+    const reasonText = raw?.reason
+      ? translateToken(raw.reason)
+      : 'Aktiv stödtjänst — balanserar elnätet';
+    return {
+      delivering: true,
+      stateLabel: 'Levererar stödtjänst',
+      reasonText,
+    };
+  }
+  if (typename === 'GridRewardAvailable') {
+    const reasonText = raw?.kind
+      ? translateToken(raw.kind)
+      : 'Redo för stödtjänstsignal från Tibber';
+    return {
+      delivering: false,
+      stateLabel: 'Redo för Grid Rewards',
+      reasonText,
+    };
+  }
+  if (typename === 'GridRewardUnavailable') {
+    const list = Array.isArray(raw?.reasons)
+      ? raw.reasons.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+    const reasonText = list.length > 0 ? list.map(translateToken).join(' · ') : 'Ej tillgänglig just nu';
+    return {
+      delivering: false,
+      stateLabel: 'Ej tillgänglig',
+      reasonText,
+    };
+  }
+  return {
+    delivering: false,
+    stateLabel: typename ? translateToken(typename) : 'Ansluten',
+    reasonText: null,
+  };
 }
 
 interface PersistedJwt {
@@ -64,10 +179,14 @@ export class TibberGridRewardsClient {
   private jwt: string | null = null;
   private jwtFetchedAt = 0;
   private ws: WebSocket | null = null;
+  private wsHomeId: string | null = null;
+  private wsMessages = 0;
+  private lastRawPayload: RawGridRewardPayload | null = null;
+  private lastWsError: string | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempt = 0;
   private rateLimitedUntil = 0;
   private lastAttemptAt = 0;
-  private lastRewardQueryAt = 0;
   private history: PersistedGridRewardsHistory = {
     rewardCurrentMonth: null,
     rewardAllTime: null,
@@ -166,6 +285,9 @@ export class TibberGridRewardsClient {
     if (delivering && !this.history.activeEvent) {
       this.history.activeEvent = { startedAt: nowIso, reason };
       this.saveHistory();
+    } else if (delivering && this.history.activeEvent && reason && !this.history.activeEvent.reason) {
+      this.history.activeEvent.reason = reason;
+      this.saveHistory();
     } else if (!delivering && this.history.activeEvent) {
       const dur = Math.max(
         1,
@@ -237,12 +359,26 @@ export class TibberGridRewardsClient {
     };
   }
 
+  getRawDebug() {
+    return {
+      configured: this.isConfigured(),
+      connected: this.latest.connected,
+      wsReadyState: this.ws?.readyState ?? null,
+      wsHomeId: this.wsHomeId,
+      wsMessages: this.wsMessages,
+      lastWsError: this.lastWsError,
+      latest: this.getLatest(),
+      lastRawPayload: this.lastRawPayload,
+    };
+  }
+
   async resetAndRefresh(): Promise<TibberGridRewards> {
     this.jwt = null;
     this.jwtFetchedAt = 0;
     this.rateLimitedUntil = 0;
     this.lastAttemptAt = 0;
-    this.lastRewardQueryAt = 0;
+    this.reconnectAttempt = 0;
+    this.lastWsError = null;
     try {
       if (fs.existsSync(this.jwtFile)) fs.unlinkSync(this.jwtFile);
     } catch {
@@ -254,7 +390,8 @@ export class TibberGridRewardsClient {
     }
     if (this.ws) {
       try {
-        this.ws.close();
+        this.ws.removeAllListeners();
+        this.ws.terminate();
       } catch {
         // ignore
       }
@@ -292,7 +429,6 @@ export class TibberGridRewardsClient {
         'User-Agent': APP_USER_AGENT,
       },
       body: JSON.stringify({
-        '@type': 'login',
         email: this.config.tibberAppEmail,
         password: this.config.tibberAppPassword,
       }),
@@ -362,11 +498,12 @@ export class TibberGridRewardsClient {
       };
     }
 
-    const minGap = this.latest.connected ? 15 * 60_000 : 5 * 60_000;
+    const wsOpen = this.ws?.readyState === WebSocket.OPEN;
+    const minGap = this.latest.connected && wsOpen ? 15 * 60_000 : 2 * 60_000;
     if (!force && this.lastAttemptAt > 0 && now - this.lastAttemptAt < minGap) {
       return this.getLatest();
     }
-    if (force && this.lastAttemptAt > 0 && now - this.lastAttemptAt < 60_000) {
+    if (force && this.lastAttemptAt > 0 && now - this.lastAttemptAt < 20_000) {
       return this.getLatest();
     }
 
@@ -410,58 +547,13 @@ export class TibberGridRewardsClient {
         .map((v) => v.shortName || v.name)
         .filter((x): x is string => Boolean(x));
 
-      // Gently attempt once per hour to fetch monthly/total reward summary (non-fatal if Tibber renamed field)
-      if (now - this.lastRewardQueryAt > 60 * 60_000) {
-        this.lastRewardQueryAt = now;
-        try {
-          const gr = await this.queryAppGql<{
-            me?: {
-              home?: {
-                gridRewards?: {
-                  currentMonthReward?: number;
-                  totalReward?: number;
-                  currency?: string;
-                };
-              };
-            };
-          }>(
-            token,
-            `query ($homeId: String!) {
-              me {
-                home(id: $homeId) {
-                  gridRewards {
-                    currentMonthReward
-                    totalReward
-                    currency
-                  }
-                }
-              }
-            }`,
-            { homeId: selected.id },
-          );
-          const info = gr?.me?.home?.gridRewards;
-          if (info) {
-            if (typeof info.currentMonthReward === 'number') {
-              this.recordMonthReward(info.currentMonthReward);
-            }
-            if (typeof info.totalReward === 'number') {
-              this.history.rewardAllTime = Number(info.totalReward.toFixed(2));
-            }
-            if (info.currency) this.history.currency = info.currency;
-            this.saveHistory();
-          }
-        } catch {
-          // Optional query; WS subscription also delivers rewards
-        }
-      }
-
       this.latest = {
         ...this.latest,
         configured: true,
         connected: true,
         state:
           this.latest.state === 'Ansluter…' || this.latest.state === 'Kunde inte ansluta'
-            ? 'Redo för Grid Rewards'
+            ? 'Väntar på status…'
             : this.latest.state,
         rewardCurrentMonth: this.history.rewardCurrentMonth,
         rewardAllTime: this.history.rewardAllTime,
@@ -469,11 +561,11 @@ export class TibberGridRewardsClient {
         flexDevices: evNames.length ? evNames : this.latest.flexDevices,
         events: this.getEventsList(),
         monthlyHistory: this.getMonthlyHistory(),
-        lastUpdated: new Date().toISOString(),
-        error: undefined,
+        lastUpdated: this.latest.lastUpdated ?? new Date().toISOString(),
+        error: this.lastWsError ?? undefined,
       };
 
-      this.ensureWebSocket(token, selected.id);
+      this.ensureWebSocket(token, selected.id, force && !wsOpen);
       return this.getLatest();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Kunde inte nå Tibber App-API';
@@ -488,12 +580,30 @@ export class TibberGridRewardsClient {
     }
   }
 
-  private ensureWebSocket(token: string, homeId: string) {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+  private ensureWebSocket(token: string, homeId: string, forceRestart = false) {
+    if (
+      !forceRestart &&
+      this.ws &&
+      this.wsHomeId === homeId &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 
+    if (this.ws) {
+      try {
+        this.ws.removeAllListeners();
+        this.ws.terminate();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+
+    this.wsHomeId = homeId;
+
     try {
+      console.log(`[TibberGridRewards] Connecting WebSocket for home ${homeId}`);
       const ws = new WebSocket(APP_WS_URL, 'graphql-transport-ws', {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -503,49 +613,79 @@ export class TibberGridRewardsClient {
       this.ws = ws;
 
       ws.on('open', () => {
-        ws.send(
-          JSON.stringify({
-            type: 'connection_init',
-            payload: { token },
-          }),
-        );
+        ws.send(JSON.stringify({ type: 'connection_init' }));
       });
 
       ws.on('message', (raw) => {
         try {
           const msg = JSON.parse(String(raw)) as {
             type?: string;
-            payload?: { data?: { gridRewardStatus?: Record<string, unknown> } };
+            id?: string;
+            payload?: {
+              data?: { gridRewardStatus?: RawGridRewardPayload };
+              errors?: Array<{ message?: string }>;
+            };
           };
 
           if (msg.type === 'connection_ack') {
+            this.reconnectAttempt = 0;
+            this.lastWsError = null;
+            console.log('[TibberGridRewards] WS connection_ack, subscribing to gridRewardsSubscription');
             ws.send(
               JSON.stringify({
                 id: 'grid-rewards-1',
                 type: 'subscribe',
                 payload: {
-                  query: `subscription ($homeId: String!) {
-                    gridRewardStatus(homeId: $homeId) {
-                      delivering
-                      state
-                      reason
-                      rewardCurrentMonth
-                      rewardAllTime
-                      currency
-                    }
-                  }`,
+                  operationName: 'gridRewardsSubscription',
                   variables: { homeId },
+                  query: GRID_REWARDS_SUBSCRIPTION,
                 },
               }),
             );
           } else if (msg.type === 'ping') {
             ws.send(JSON.stringify({ type: 'pong' }));
-          } else if (msg.type === 'next' && msg.payload?.data?.gridRewardStatus) {
-            const st = msg.payload.data.gridRewardStatus;
-            const delivering = Boolean(st.delivering);
-            const rawState = typeof st.state === 'string' ? st.state : null;
-            const rawReason = typeof st.reason === 'string' ? st.reason : null;
-            const reasonText = translateReason(rawReason);
+          } else if (msg.type === 'error') {
+            const detail = JSON.stringify(msg.payload ?? msg).slice(0, 240);
+            this.lastWsError = `Grid Rewards WS-fel: ${detail}`;
+            console.warn('[TibberGridRewards]', this.lastWsError);
+            this.latest = { ...this.latest, error: this.lastWsError };
+          } else if (msg.type === 'complete') {
+            console.warn('[TibberGridRewards] Subscription completed by server, closing to reconnect');
+            ws.close();
+          } else if (msg.type === 'next') {
+            if (msg.payload?.errors?.length) {
+              const errMsg = msg.payload.errors.map((e) => e.message).filter(Boolean).join('; ');
+              if (errMsg) {
+                this.lastWsError = `Grid Rewards: ${errMsg}`;
+                console.warn('[TibberGridRewards] payload errors:', errMsg);
+              }
+            }
+
+            const st = msg.payload?.data?.gridRewardStatus;
+            if (!st) return;
+
+            this.wsMessages += 1;
+            this.lastRawPayload = st;
+            this.lastWsError = null;
+
+            // Parse top-level state, and also check flexDevices in case a specific vehicle/battery is delivering
+            const topState = parseGridRewardState(st.state);
+            const devices = Array.isArray(st.flexDevices) ? st.flexDevices : [];
+            const deliveringDev = devices.find((d) => d.state?.__typename === 'GridRewardDelivering');
+            const delivering = topState.delivering || Boolean(deliveringDev);
+            const stateLabel = delivering ? 'Levererar stödtjänst' : topState.stateLabel;
+            const reasonText =
+              topState.delivering
+                ? topState.reasonText
+                : deliveringDev
+                  ? parseGridRewardState(deliveringDev.state).reasonText
+                  : topState.reasonText;
+
+            if (this.wsMessages === 1 || delivering !== this.latest.delivering) {
+              console.log(
+                `[TibberGridRewards] Status update (#${this.wsMessages}): ${st.state?.__typename ?? 'unknown'} delivering=${delivering} month=${st.rewardCurrentMonth} allTime=${st.rewardAllTime}`,
+              );
+            }
 
             this.recordDeliveringState(delivering, reasonText);
 
@@ -557,46 +697,61 @@ export class TibberGridRewardsClient {
               this.history.rewardAllTime = Number(st.rewardAllTime.toFixed(2));
               this.saveHistory();
             }
-            if (typeof st.currency === 'string') {
-              this.history.currency = st.currency;
+            if (typeof st.rewardCurrency === 'string' && st.rewardCurrency) {
+              this.history.currency = st.rewardCurrency;
             }
+
+            const flexNames = devices
+              .map((d) => {
+                const label = d.shortName || d.make || null;
+                if (!label) return null;
+                if (d.state?.__typename === 'GridRewardDelivering') return `${label} (aktiv)`;
+                if (d.isPluggedIn) return `${label} (inkopplad)`;
+                return label;
+              })
+              .filter((x): x is string => Boolean(x));
 
             this.latest = {
               ...this.latest,
               configured: true,
               connected: true,
               delivering,
-              state: translateState(rawState, delivering),
+              state: stateLabel,
               stateReason: reasonText,
               rewardCurrentMonth: this.history.rewardCurrentMonth,
               rewardAllTime: this.history.rewardAllTime,
               currency: this.history.currency || 'SEK',
+              flexDevices: flexNames.length ? flexNames : this.latest.flexDevices,
               events: this.getEventsList(),
               monthlyHistory: this.getMonthlyHistory(),
               lastUpdated: new Date().toISOString(),
               error: undefined,
             };
           }
-        } catch {
-          // ignore malformed ws frame
+        } catch (err) {
+          console.warn('[TibberGridRewards] Failed to parse WS message:', err);
         }
       });
 
-      ws.on('close', () => {
-        this.ws = null;
+      ws.on('close', (code) => {
+        console.warn(`[TibberGridRewards] WS closed (code=${code})`);
+        if (this.ws === ws) this.ws = null;
         if (this.isConfigured() && !this.reconnectTimer) {
+          const delay = Math.min(300_000, 15_000 * Math.pow(2, this.reconnectAttempt));
+          this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 5);
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
-            this.refresh(false).catch(() => {});
-          }, 5 * 60_000);
+            this.refresh(true).catch(() => {});
+          }, delay);
         }
       });
 
-      ws.on('error', () => {
-        // handled on close
+      ws.on('error', (err) => {
+        this.lastWsError = `Grid Rewards WS-anslutningsfel: ${err.message}`;
+        console.warn('[TibberGridRewards] WS error:', err.message);
       });
-    } catch {
-      // non-fatal ws init error
+    } catch (err) {
+      this.lastWsError = `Grid Rewards kunde inte ansluta WS: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 }

@@ -40,18 +40,26 @@ export function EvChargingCard({
           <h2 className="panel-heading">Elbil &amp; laddbox</h2>
         </div>
 
-        <span className={`tone-tag ${anyCharging ? 'good' : 'neutral'}`}>
-          {anyCharging ? (
-            <>
-              <BatteryCharging size={13} />
-              Laddar
-            </>
-          ) : status.tibberDataApiConnected || status.mode === 'demo' ? (
-            'Redo'
-          ) : (
-            'Ej kopplad'
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {gridRewards.delivering && (
+            <span className="tone-tag good">
+              <Award size={13} />
+              Grid Rewards aktiv
+            </span>
           )}
-        </span>
+          <span className={`tone-tag ${anyCharging ? 'good' : 'neutral'}`}>
+            {anyCharging ? (
+              <>
+                <BatteryCharging size={13} />
+                Laddar
+              </>
+            ) : status.tibberDataApiConnected || status.mode === 'demo' ? (
+              'Redo'
+            ) : (
+              'Ej kopplad'
+            )}
+          </span>
+        </div>
       </div>
 
       {!status.tibberDataApiConnected && status.mode === 'live' ? (
@@ -198,7 +206,12 @@ export function EvChargingCard({
               <div className="grid-rewards-stat">
                 <span>Denna månad</span>
                 <strong className="mono good">
-                  +{gridRewards.rewardCurrentMonth.toFixed(0)} {gridRewards.currency}
+                  +
+                  {gridRewards.rewardCurrentMonth.toLocaleString('sv-SE', {
+                    minimumFractionDigits: gridRewards.rewardCurrentMonth < 100 ? 2 : 0,
+                    maximumFractionDigits: gridRewards.rewardCurrentMonth < 100 ? 2 : 0,
+                  })}{' '}
+                  {gridRewards.currency}
                 </strong>
               </div>
             )}
@@ -206,7 +219,12 @@ export function EvChargingCard({
               <div className="grid-rewards-stat">
                 <span>Totalt intjänat</span>
                 <strong className="mono">
-                  +{gridRewards.rewardAllTime.toFixed(0)} {gridRewards.currency}
+                  +
+                  {gridRewards.rewardAllTime.toLocaleString('sv-SE', {
+                    minimumFractionDigits: gridRewards.rewardAllTime < 100 ? 2 : 0,
+                    maximumFractionDigits: gridRewards.rewardAllTime < 100 ? 2 : 0,
+                  })}{' '}
+                  {gridRewards.currency}
                 </strong>
               </div>
             )}

@@ -813,6 +813,10 @@ app.get('/api/debug/homeconnect', async (_req, res) => {
   }
 });
 
+app.get('/api/debug/gridrewards', (_req, res) => {
+  res.json(gridRewardsClient.getRawDebug());
+});
+
 app.get('/api/overview', async (req, res) => {
   const forceRefresh = req.query.refresh === '1';
   const requestedDemo = req.query.demo === '1';

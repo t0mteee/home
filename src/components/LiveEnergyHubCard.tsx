@@ -1,4 +1,4 @@
-import { Car, Coffee, Droplets, Flame, Home, Sun, Utensils, UtilityPole, Waves, Wind } from 'lucide-react';
+import { Award, Car, Coffee, Droplets, Flame, Home, Sun, Utensils, UtilityPole, Waves, Wind } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   ConnectedDevice,
@@ -8,6 +8,7 @@ import type {
   LiveMeasurement,
   NibeTelemetry,
   PowerSample,
+  TibberGridRewards,
 } from '../../shared/types';
 import { formatKwh, formatPower, formatSek, formatTimeHM } from '../utils/format';
 
@@ -22,6 +23,7 @@ interface LiveEnergyHubCardProps {
   inverters: ConnectedDevice[];
   chargers: ConnectedDevice[];
   homeConnect?: HomeConnectOverview;
+  gridRewards?: TibberGridRewards;
 }
 
 function shortApplianceLabel(app: HomeConnectAppliance): string {
@@ -111,6 +113,7 @@ export function LiveEnergyHubCard({
   inverters,
   chargers,
   homeConnect,
+  gridRewards,
 }: LiveEnergyHubCardProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -257,6 +260,15 @@ export function LiveEnergyHubCard({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {gridRewards?.delivering && (
+            <span
+              className="tone-tag good"
+              title={gridRewards.stateReason || 'Tibber Grid Rewards aktiv'}
+            >
+              <Award size={13} />
+              Grid Rewards
+            </span>
+          )}
           <span className={`tone-tag ${isExporting || selfSufficiency >= 25 ? 'good' : 'neutral'}`}>
             {isExporting
               ? `Säljer ${fmtW(gridExportW)}`
@@ -370,7 +382,7 @@ export function LiveEnergyHubCard({
                 vectorEffect="non-scaling-stroke"
               />
             )}
-            {evActive && (
+            {(evActive || gridRewards?.delivering) && (
               <path
                 d="M 260 102 C 325 102, 355 160, 475 160"
                 className="flow-active tone-good"
@@ -432,13 +444,24 @@ export function LiveEnergyHubCard({
             </div>
           </div>
 
-          <div className={`flow-node pos-br ${evActive ? 'is-active' : ''}`}>
-            <div className={`flow-node-icon ${evActive ? 'good' : 'muted'}`}>
+          <div
+            className={`flow-node pos-br ${evActive || gridRewards?.delivering ? 'is-active' : ''}`}
+            title={gridRewards?.delivering ? gridRewards.stateReason || 'Grid Rewards aktiv' : undefined}
+          >
+            <div className={`flow-node-icon ${evActive || gridRewards?.delivering ? 'good' : 'muted'}`}>
               <Car size={15} />
             </div>
             <div className="flow-node-body">
-              <span className="flow-node-label">Elbil / Zaptec</span>
-              <strong className="flow-node-val mono">{evActive ? fmtW(evW) : 'Viloläge'}</strong>
+              <span className="flow-node-label">
+                {gridRewards?.delivering ? 'Elbil · Grid Rewards' : 'Elbil / Zaptec'}
+              </span>
+              <strong className={`flow-node-val mono ${gridRewards?.delivering ? 'good' : ''}`}>
+                {evActive
+                  ? fmtW(evW)
+                  : gridRewards?.delivering
+                    ? 'Stödtjänst'
+                    : 'Viloläge'}
+              </strong>
             </div>
           </div>
         </div>
