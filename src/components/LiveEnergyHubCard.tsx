@@ -137,7 +137,7 @@ export function LiveEnergyHubCard({
     latestDt.getMonth() === nowDt.getMonth() &&
     latestDt.getDate() === nowDt.getDate();
 
-  const appliances = homeConnect?.connected ? homeConnect.appliances : [];
+  const appliances = homeConnect?.appliances ?? [];
   const hasAppliances = appliances.length > 0;
   const anyApplianceActive = appliances.some((a) => a.isActive);
   const gridImportW = Math.max(0, latest?.power ?? 0);

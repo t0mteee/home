@@ -1171,54 +1171,61 @@ export function NibeCard({
           </div>
 
           <div className="autopilot-guards-row">
-            <label className="guard-field" title="Din normala kurvförskjutning som Autopiloten utgår ifrån (+1 vid förvärmning, -1 vid pristopp)">
-              <span>Grundkurva (offset)</span>
-              <input
-                className="field-input"
-                style={{ width: 68 }}
-                type="number"
-                step={1}
-                min={-10}
-                max={10}
-                value={autopilot.config.baseCurveOffset ?? Math.round(nibe.curveOffset ?? 0)}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (Number.isFinite(val)) {
-                    onUpdateAutopilot({ baseCurveOffset: Math.round(val) });
-                  }
-                }}
-              />
-            </label>
-            <label className="guard-field">
-              <span>Min innetemp (°C)</span>
-              <input
-                className="field-input"
-                style={{ width: 74 }}
-                type="number"
-                step={0.5}
-                min={18}
-                max={23}
-                value={autopilot.config.minIndoorTemp}
-                onChange={(e) =>
-                  onUpdateAutopilot({ minIndoorTemp: Number(e.target.value) || 20.5 })
-                }
-              />
-            </label>
-            <label className="guard-field">
-              <span>Min gradminuter</span>
-              <input
-                className="field-input"
-                style={{ width: 82 }}
-                type="number"
-                step={50}
-                min={-650}
-                max={-150}
-                value={autopilot.config.minDegreeMinutes}
-                onChange={(e) =>
-                  onUpdateAutopilot({ minDegreeMinutes: Number(e.target.value) || -400 })
-                }
-              />
-            </label>
+            {(() => {
+              const base = autopilot.config.baseCurveOffset ?? Math.round(nibe.curveOffset ?? 0);
+              const minT = autopilot.config.minIndoorTemp;
+              const minDm = autopilot.config.minDegreeMinutes;
+              const fmtSigned = (v: number) => (v > 0 ? `+${v}` : String(v));
+              const stepBtn = (
+                id: string,
+                label: string,
+                disabled: boolean,
+                onClick: () => void,
+                icon: 'minus' | 'plus',
+              ) => (
+                <button
+                  id={id}
+                  type="button"
+                  className="icon-btn"
+                  style={{ height: 28, padding: '0 8px' }}
+                  disabled={disabled}
+                  onClick={onClick}
+                  aria-label={label}
+                >
+                  {icon === 'minus' ? <Minus size={13} /> : <Plus size={13} />}
+                </button>
+              );
+              return (
+                <>
+                  <div
+                    className="stepper-control"
+                    title="Din normala kurvförskjutning som Autopiloten utgår ifrån (+1 vid förvärmning, -1 vid pristopp)"
+                  >
+                    <span className="stepper-label">Grundkurva: {fmtSigned(base)}</span>
+                    {stepBtn('btn-ap-base-minus', 'Sänk grundkurva', base <= -10, () =>
+                      onUpdateAutopilot({ baseCurveOffset: base - 1 }), 'minus')}
+                    {stepBtn('btn-ap-base-plus', 'Höj grundkurva', base >= 10, () =>
+                      onUpdateAutopilot({ baseCurveOffset: base + 1 }), 'plus')}
+                  </div>
+                  <div className="stepper-control">
+                    <span className="stepper-label">
+                      Min inne: {minT.toFixed(1).replace('.', ',')} °C
+                    </span>
+                    {stepBtn('btn-ap-mintemp-minus', 'Sänk min innetemp', minT <= 18, () =>
+                      onUpdateAutopilot({ minIndoorTemp: Math.max(18, minT - 0.5) }), 'minus')}
+                    {stepBtn('btn-ap-mintemp-plus', 'Höj min innetemp', minT >= 23, () =>
+                      onUpdateAutopilot({ minIndoorTemp: Math.min(23, minT + 0.5) }), 'plus')}
+                  </div>
+                  <div className="stepper-control">
+                    <span className="stepper-label">Min GM: {minDm}</span>
+                    {stepBtn('btn-ap-mindm-minus', 'Sänk min gradminuter', minDm <= -700, () =>
+                      onUpdateAutopilot({ minDegreeMinutes: Math.max(-700, minDm - 50) }), 'minus')}
+                    {stepBtn('btn-ap-mindm-plus', 'Höj min gradminuter', minDm >= -100, () =>
+                      onUpdateAutopilot({ minDegreeMinutes: Math.min(-100, minDm + 50) }), 'plus')}
+                  </div>
+                </>
+              );
+            })()}
             <button
               id="btn-autopilot-eval"
               type="button"

@@ -190,6 +190,8 @@ export class HomeConnectClient {
   private readonly config: AppConfig;
   private readonly tokenFile: string;
   private readonly historyFile: string;
+  private readonly cacheFile: string;
+  private cacheSaveTimer: NodeJS.Timeout | null = null;
   private tokens: HomeConnectTokens | null = null;
   private pendingStates = new Map<string, { redirectUri: string; createdAt: number }>();
   private appliancesMap = new Map<string, HomeConnectAppliance>();
@@ -207,8 +209,10 @@ export class HomeConnectClient {
     this.config = config;
     this.tokenFile = path.join(config.dataDir, 'homeconnect-oauth.json');
     this.historyFile = path.join(config.dataDir, 'homeconnect-history.json');
+    this.cacheFile = path.join(config.dataDir, 'homeconnect-appliances.json');
     this.loadTokens();
     this.loadHistory();
+    if (this.tokens) this.loadApplianceCache();
   }
 
   isConfigured(): boolean {
@@ -261,6 +265,42 @@ export class HomeConnectClient {
     }
   }
 
+  private loadApplianceCache() {
+    try {
+      if (!fs.existsSync(this.cacheFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.cacheFile, 'utf-8')) as {
+        savedAt?: number;
+        appliances?: HomeConnectAppliance[];
+      };
+      for (const app of parsed.appliances ?? []) {
+        if (app?.haId) this.appliancesMap.set(app.haId, app);
+      }
+    } catch {
+      // ignore corrupt cache
+    }
+  }
+
+  private scheduleCacheSave() {
+    if (this.cacheSaveTimer) return;
+    this.cacheSaveTimer = setTimeout(() => {
+      this.cacheSaveTimer = null;
+      try {
+        fs.mkdirSync(path.dirname(this.cacheFile), { recursive: true });
+        fs.writeFileSync(
+          this.cacheFile,
+          JSON.stringify(
+            { savedAt: Date.now(), appliances: Array.from(this.appliancesMap.values()) },
+            null,
+            2,
+          ),
+          'utf-8',
+        );
+      } catch {
+        // ignore
+      }
+    }, 5_000);
+  }
+
   disconnect() {
     this.tokens = null;
     this.appliancesMap.clear();
@@ -268,6 +308,7 @@ export class HomeConnectClient {
     this.stopSse();
     try {
       if (fs.existsSync(this.tokenFile)) fs.unlinkSync(this.tokenFile);
+      if (fs.existsSync(this.cacheFile)) fs.unlinkSync(this.cacheFile);
     } catch {
       // ignore
     }
@@ -402,8 +443,18 @@ export class HomeConnectClient {
     });
 
     if (resp.status === 429) {
-      this.rateLimitedUntil = Date.now() + 15 * 60_000;
-      throw new Error('Home Connect nådde daglig/temporär anropsgräns (HTTP 429) — vilar 15 min.');
+      const retryAfterSec = Number(resp.headers.get('retry-after'));
+      const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(12 * 3600_000, Math.max(15 * 60_000, retryAfterSec * 1000))
+        : 30 * 60_000;
+      this.rateLimitedUntil = Date.now() + waitMs;
+      const resumeAt = new Date(this.rateLimitedUntil).toLocaleTimeString('sv-SE', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      throw new Error(
+        `Home Connect anropsgräns nådd (HTTP 429) — visar senast kända läge, livehändelser fortsätter. Full synk igen ca ${resumeAt}.`,
+      );
     }
     if (resp.status === 404 || resp.status === 409) {
       // 404 = no active program; 409 = appliance offline / asleep
@@ -678,8 +729,15 @@ export class HomeConnectClient {
     }
 
     const now = Date.now();
-    // Respect Home Connect 1000 req/day quota: full REST sync at most every 5 min (SSE keeps live state in between!)
-    const cacheGap = forceRefresh ? 60_000 : 5 * 60_000;
+    // Home Connect quota: 1000 REST calls/day. With 5 appliances, a full sync costs ~6–8 calls.
+    // SSE pushes every status/program/progress change for free, so when the stream is live we only
+    // re-sync hourly (~150 calls/day). Without SSE: every 15 min. Manual refresh: at most every 5 min.
+    const hasLiveCache = this.sseRunning && this.appliancesMap.size > 0;
+    const cacheGap = forceRefresh
+      ? 5 * 60_000
+      : hasLiveCache
+        ? 60 * 60_000
+        : 15 * 60_000;
     if (now >= this.rateLimitedUntil && (this.lastFullSyncAt === 0 || now - this.lastFullSyncAt >= cacheGap)) {
       try {
         const listResp = await this.apiGet<{ data?: { homeappliances?: RawHomeAppliance[] } }>(
@@ -808,6 +866,8 @@ export class HomeConnectClient {
       totalEstimatedKwhToday > 0 && rawTotalCost > 0
         ? Number(rawTotalCost.toFixed(2))
         : null;
+
+    if (this.appliancesMap.size > 0) this.scheduleCacheSave();
 
     return {
       configured: true,
