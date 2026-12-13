@@ -169,113 +169,143 @@ export function EvChargingCard({
       )}
 
       {/* Tibber Grid Rewards (unofficial App API) */}
-      <div className={`grid-rewards-box ${gridRewards.delivering ? 'is-delivering' : ''}`}>
-        <div className="grid-rewards-top">
-          <div className="ev-identity">
-            <Award size={16} color={gridRewards.delivering ? 'var(--tone-good)' : 'var(--accent)'} />
-            <div className="device-info">
-              <span className="device-name">Tibber Grid Rewards</span>
-              <span className="device-meta">
-                {gridRewards.configured
-                  ? gridRewards.error
-                    ? gridRewards.error
-                    : gridRewards.stateReason || 'Stödtjänster via inofficiella Tibber App-API:t'
-                  : 'Lägg in TIBBER_APP_EMAIL & TIBBER_APP_PASSWORD i .env.local för live Grid Rewards.'}
+      {(() => {
+        const cur = gridRewards.currency === 'SEK' ? 'kr' : gridRewards.currency;
+        const fmtMoney = (v: number) =>
+          `${v.toLocaleString('sv-SE', {
+            minimumFractionDigits: v < 100 ? 2 : 0,
+            maximumFractionDigits: v < 100 ? 2 : 0,
+          })} ${cur}`;
+        const monthName = new Date().toLocaleDateString('sv-SE', { month: 'long' });
+        const todayStr = new Date().toDateString();
+        const todaySessions = (gridRewards.events ?? []).filter(
+          (ev) => new Date(ev.startedAt).toDateString() === todayStr,
+        );
+        const todayMin = todaySessions.reduce((s, ev) => s + ev.durationMinutes, 0);
+        const todayEarned = todaySessions.reduce((s, ev) => s + (ev.earnedSek ?? 0), 0);
+        const fmtDur = (m: number) =>
+          m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+
+        const headline = !gridRewards.configured
+          ? 'Inte kopplat'
+          : gridRewards.error
+            ? 'Kunde inte hämta status'
+            : gridRewards.delivering
+              ? 'Bilen hjälper elnätet just nu — du får betalt'
+              : gridRewards.state === 'Redo för Grid Rewards'
+                ? 'Redo — väntar på signal från Tibber'
+                : 'Vilar just nu';
+        const sub = !gridRewards.configured
+          ? 'Lägg in TIBBER_APP_EMAIL & TIBBER_APP_PASSWORD i .env.local för live Grid Rewards.'
+          : gridRewards.error || gridRewards.stateReason || null;
+
+        return (
+          <div className={`grid-rewards-box ${gridRewards.delivering ? 'is-delivering' : ''}`}>
+            <div className="grid-rewards-top">
+              <div className="ev-identity">
+                <Award size={16} color={gridRewards.delivering ? 'var(--tone-good)' : 'var(--accent)'} />
+                <div className="device-info">
+                  <span className="device-name">Tibber Grid Rewards · {headline}</span>
+                  {sub && <span className="device-meta">{sub}</span>}
+                </div>
+              </div>
+              <span
+                className={`tone-tag ${
+                  gridRewards.delivering ? 'good' : gridRewards.error ? 'warn' : 'neutral'
+                }`}
+              >
+                {gridRewards.delivering ? 'Aktiv' : gridRewards.connected ? 'Vilar' : gridRewards.state}
               </span>
             </div>
-          </div>
 
-          <span
-            className={`tone-tag ${
-              gridRewards.delivering
-                ? 'good'
-                : gridRewards.connected
-                  ? 'neutral'
-                  : gridRewards.configured
-                    ? 'warn'
-                    : 'neutral'
-            }`}
-          >
-            {gridRewards.state}
-          </span>
-        </div>
+            {(gridRewards.rewardCurrentMonth != null || gridRewards.rewardAllTime != null) && (
+              <div className="grid-rewards-metrics">
+                {todaySessions.length > 0 && (
+                  <div className="grid-rewards-stat">
+                    <span>Idag</span>
+                    <strong className="mono good">
+                      {todayEarned > 0 ? `+${fmtMoney(todayEarned)}` : fmtDur(todayMin)}
+                    </strong>
+                    <span>
+                      {todayEarned > 0 ? `${fmtDur(todayMin)} · ` : ''}
+                      {todaySessions.length} pass
+                    </span>
+                  </div>
+                )}
+                {gridRewards.rewardCurrentMonth != null && (
+                  <div className="grid-rewards-stat">
+                    <span>Intjänat i {monthName}</span>
+                    <strong className="mono good">+{fmtMoney(gridRewards.rewardCurrentMonth)}</strong>
+                  </div>
+                )}
+                {gridRewards.rewardAllTime != null && (
+                  <div className="grid-rewards-stat">
+                    <span>Totalt sedan start</span>
+                    <strong className="mono">+{fmtMoney(gridRewards.rewardAllTime)}</strong>
+                  </div>
+                )}
+              </div>
+            )}
 
-        {(gridRewards.rewardCurrentMonth != null || gridRewards.rewardAllTime != null) && (
-          <div className="grid-rewards-metrics">
-            {gridRewards.rewardCurrentMonth != null && (
-              <div className="grid-rewards-stat">
-                <span>Denna månad</span>
-                <strong className="mono good">
-                  +
-                  {gridRewards.rewardCurrentMonth.toLocaleString('sv-SE', {
-                    minimumFractionDigits: gridRewards.rewardCurrentMonth < 100 ? 2 : 0,
-                    maximumFractionDigits: gridRewards.rewardCurrentMonth < 100 ? 2 : 0,
-                  })}{' '}
-                  {gridRewards.currency}
-                </strong>
-              </div>
-            )}
-            {gridRewards.rewardAllTime != null && (
-              <div className="grid-rewards-stat">
-                <span>Totalt intjänat</span>
-                <strong className="mono">
-                  +
-                  {gridRewards.rewardAllTime.toLocaleString('sv-SE', {
-                    minimumFractionDigits: gridRewards.rewardAllTime < 100 ? 2 : 0,
-                    maximumFractionDigits: gridRewards.rewardAllTime < 100 ? 2 : 0,
-                  })}{' '}
-                  {gridRewards.currency}
-                </strong>
-              </div>
-            )}
-            {gridRewards.flexDevices.length > 0 && (
-              <div className="grid-rewards-stat">
-                <span>Flex-enheter</span>
-                <strong>{gridRewards.flexDevices.join(', ')}</strong>
-              </div>
-            )}
-          </div>
-        )}
-
-        {gridRewards.configured && (
-          <div className="gr-history-block">
-            <span className="gr-history-title">Grid Rewards-historik (sparas lokalt från och med nu)</span>
-            {gridRewards.monthlyHistory && gridRewards.monthlyHistory.length > 0 && (
-              <div className="device-pills" style={{ flexWrap: 'wrap' }}>
-                {gridRewards.monthlyHistory.slice(0, 6).map((m) => (
-                  <span className="device-pill" key={m.monthKey}>
-                    {m.monthKey}: +{m.amount.toFixed(0)} {m.currency}
-                  </span>
-                ))}
-              </div>
-            )}
-            {gridRewards.events && gridRewards.events.length > 0 ? (
-              <div className="elpatron-event-list">
-                {gridRewards.events.slice(0, 5).map((ev) => (
-                  <div className="elpatron-event-row" key={`${ev.startedAt}-${ev.durationMinutes}`}>
-                    <div>
-                      <strong>{ev.reason || 'Stödtjänst'}</strong>
-                      <span className="device-meta">
-                        {' '}
-                        · {new Date(ev.startedAt).toLocaleDateString('sv-SE', { month: 'short', day: 'numeric' })}{' '}
-                        {formatTimeHM(ev.startedAt)}
-                        {ev.endedAt ? `–${formatTimeHM(ev.endedAt)}` : ' (pågår nu)'}
+            {gridRewards.configured && (gridRewards.events ?? []).length > 0 && (
+              <div className="gr-history-block">
+                <span className="gr-history-title">Senaste pass (sammanslagna)</span>
+                <div className="elpatron-event-list">
+                  {gridRewards.events.slice(0, 4).map((ev) => (
+                    <div className="elpatron-event-row" key={`${ev.startedAt}-${ev.durationMinutes}`}>
+                      <div>
+                        <strong>
+                          {new Date(ev.startedAt).toDateString() === todayStr
+                            ? 'Idag'
+                            : new Date(ev.startedAt).toLocaleDateString('sv-SE', {
+                                weekday: 'short',
+                                day: 'numeric',
+                                month: 'short',
+                              })}{' '}
+                          {formatTimeHM(ev.startedAt)}–{ev.endedAt ? formatTimeHM(ev.endedAt) : 'nu'}
+                        </strong>
+                        <span className="device-meta">
+                          {' '}
+                          · {ev.reason || 'Stödtjänst'}
+                        </span>
+                      </div>
+                      <span className="device-pill">
+                        {fmtDur(ev.durationMinutes)}
+                        {ev.earnedSek != null && ev.earnedSek > 0 ? ` · +${fmtMoney(ev.earnedSek)}` : ''}
                       </span>
                     </div>
-                    <span className="device-pill">{ev.durationMinutes} min</span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            ) : (
-              <span className="device-meta">
-                Tibber exponerar tyvärr inte äldre historik retroaktivt via API:t — men panelen
-                sparar nu automatiskt alla nya stödtjänst-tillfällen och månadsintäkter permanent
-                på servern från och med idag.
-              </span>
+            )}
+
+            {gridRewards.configured && (
+              <details className="gr-explainer">
+                <summary>Hur hänger det ihop med elpriset?</summary>
+                <ul>
+                  <li>
+                    Tibber styr laddningen av bilen en stund i taget (ofta 30 min). Vid{' '}
+                    <strong>överskott</strong> i elnätet laddar bilen mer, vid <strong>brist</strong> pausar
+                    den.
+                  </li>
+                  <li>
+                    För det får du en <strong>ersättning</strong> (beloppen ovan) som dras av på
+                    Tibber-fakturan. Ditt <strong>elpris per kWh ändras inte</strong>.
+                  </li>
+                  <li>
+                    Elen som bilen laddar under ett pass betalar du som vanligt, till timmens spotpris
+                    plus avgifter. Ersättningen kommer utöver det.
+                  </li>
+                  <li>
+                    Kronor per pass räknas fram ur Tibbers månadssaldo, som ibland uppdateras först i
+                    efterhand. Därför kan ett pass visas utan belopp.
+                  </li>
+                </ul>
+              </details>
             )}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {cheapestWindow && (
         <div className="stat-row">

@@ -281,6 +281,10 @@ export interface GridRewardEvent {
   endedAt: string | null;
   durationMinutes: number;
   reason: string | null;
+  /** SEK earned during the event (delta of Tibber's month reward), null if unknown */
+  earnedSek?: number | null;
+  /** Number of back-to-back Tibber passes merged into this row */
+  passes?: number;
 }
 
 export interface TibberGridRewards {

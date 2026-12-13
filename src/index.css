@@ -2069,6 +2069,33 @@ select {
   color: var(--ink-muted);
 }
 
+.grid-rewards-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+
+.gr-explainer {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.gr-explainer summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-size: 0.74rem;
+}
+
+.gr-explainer ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.4;
+}
+
 /* NIBE 24h Time-Series Graphs */
 .nibe-chart-box {
   display: flex;

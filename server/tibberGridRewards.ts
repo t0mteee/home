@@ -95,6 +95,15 @@ const REASON_TRANSLATIONS: Record<string, string> = {
   battery_full: 'Batteriet är fulladdat',
   vehicle_not_at_home: 'Bilen är inte hemma',
   offline: 'Enhet offline',
+  no_flex: 'Ingen flex just nu — bilen har inget laddbehov att flytta (t.ex. full eller laddar redan enligt plan)',
+  no_flexibility: 'Ingen flex just nu — bilen har inget laddbehov att flytta',
+  not_plugged_in: 'Ingen elbil inkopplad',
+  vehicle_not_plugged_in: 'Ingen elbil inkopplad',
+  charging_complete: 'Laddningen är klar',
+  fully_charged: 'Batteriet är fulladdat',
+  target_reached: 'Laddmålet är nått',
+  no_market: 'Ingen efterfrågan från elnätet just nu',
+  low_battery: 'För låg batterinivå för att erbjuda flex',
 };
 
 function translateToken(raw: string): string {
@@ -162,7 +171,7 @@ interface PersistedGridRewardsHistory {
   rewardCurrentMonth: number | null;
   rewardAllTime: number | null;
   currency: string;
-  activeEvent: { startedAt: string; reason: string | null } | null;
+  activeEvent: { startedAt: string; reason: string | null; rewardAtStart?: number | null } | null;
   events: GridRewardEvent[];
   monthlyTotals: Record<string, number>;
 }
@@ -264,9 +273,11 @@ export class TibberGridRewardsClient {
   }
 
   private getEventsList(): GridRewardEvent[] {
-    const out: GridRewardEvent[] = [];
+    const raw: GridRewardEvent[] = [];
     if (this.history.activeEvent) {
-      out.push({
+      const startReward = this.history.activeEvent.rewardAtStart;
+      const nowReward = this.history.rewardCurrentMonth;
+      raw.push({
         startedAt: this.history.activeEvent.startedAt,
         endedAt: null,
         durationMinutes: Math.max(
@@ -274,16 +285,47 @@ export class TibberGridRewardsClient {
           Math.round((Date.now() - Date.parse(this.history.activeEvent.startedAt)) / 60_000),
         ),
         reason: this.history.activeEvent.reason,
+        earnedSek:
+          startReward != null && nowReward != null && nowReward >= startReward
+            ? Number((nowReward - startReward).toFixed(2))
+            : null,
       });
     }
-    out.push(...this.history.events);
-    return out.slice(0, 12);
+    raw.push(...this.history.events);
+
+    // Tibber delivers in ~30 min passes back-to-back; merge passes with <5 min gap into one session
+    const merged: GridRewardEvent[] = [];
+    for (const ev of raw) {
+      const prev = merged[merged.length - 1]; // newer session (list is newest-first)
+      const evEnd = ev.endedAt ? Date.parse(ev.endedAt) : Date.now();
+      if (
+        prev &&
+        prev.reason === ev.reason &&
+        Date.parse(prev.startedAt) - evEnd <= 5 * 60_000 &&
+        Date.parse(prev.startedAt) - evEnd >= -60_000
+      ) {
+        const prevEnd = prev.endedAt ? Date.parse(prev.endedAt) : Date.now();
+        prev.startedAt = ev.startedAt;
+        prev.durationMinutes = Math.max(1, Math.round((prevEnd - Date.parse(ev.startedAt)) / 60_000));
+        prev.passes = (prev.passes ?? 1) + (ev.passes ?? 1);
+        if (prev.earnedSek != null || ev.earnedSek != null) {
+          prev.earnedSek = Number(((prev.earnedSek ?? 0) + (ev.earnedSek ?? 0)).toFixed(2));
+        }
+      } else {
+        merged.push({ ...ev, passes: ev.passes ?? 1 });
+      }
+    }
+    return merged.slice(0, 8);
   }
 
   private recordDeliveringState(delivering: boolean, reason: string | null) {
     const nowIso = new Date().toISOString();
     if (delivering && !this.history.activeEvent) {
-      this.history.activeEvent = { startedAt: nowIso, reason };
+      this.history.activeEvent = {
+        startedAt: nowIso,
+        reason,
+        rewardAtStart: this.history.rewardCurrentMonth,
+      };
       this.saveHistory();
     } else if (delivering && this.history.activeEvent && reason && !this.history.activeEvent.reason) {
       this.history.activeEvent.reason = reason;
@@ -293,15 +335,21 @@ export class TibberGridRewardsClient {
         1,
         Math.round((Date.now() - Date.parse(this.history.activeEvent.startedAt)) / 60_000),
       );
+      const startReward = this.history.activeEvent.rewardAtStart;
+      const nowReward = this.history.rewardCurrentMonth;
       this.history.events = [
         {
           startedAt: this.history.activeEvent.startedAt,
           endedAt: nowIso,
           durationMinutes: dur,
           reason: this.history.activeEvent.reason || reason,
+          earnedSek:
+            startReward != null && nowReward != null && nowReward >= startReward
+              ? Number((nowReward - startReward).toFixed(2))
+              : null,
         },
         ...this.history.events,
-      ].slice(0, 50);
+      ].slice(0, 80);
       this.history.activeEvent = null;
       this.saveHistory();
     }
