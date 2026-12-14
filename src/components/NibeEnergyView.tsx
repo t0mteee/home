@@ -233,6 +233,12 @@ export function NibeEnergyView({ energy, efficiency }: NibeEnergyViewProps) {
               Verkningsgrad (NIBE-räknare)
             </span>
             <div className="nibe-cop-summary-pills">
+              {efficiency.copToday != null && (
+                <span className="device-pill">
+                  Idag: <strong>{efficiency.copToday.toFixed(2).replace('.', ',')}×</strong> (
+                  {efficiency.producedTodayKwh} / {efficiency.usedTodayKwh} kWh)
+                </span>
+              )}
               {efficiency.copLastHour != null && (
                 <span className="device-pill">
                   Senaste h: <strong>{efficiency.copLastHour.toFixed(2).replace('.', ',')}×</strong> (
@@ -240,16 +246,16 @@ export function NibeEnergyView({ energy, efficiency }: NibeEnergyViewProps) {
                   {efficiency.usedLastHourKwh?.toFixed(1).replace('.', ',')} kWh)
                 </span>
               )}
-              {efficiency.copToday != null && (
+              {efficiency.copWeek != null && (efficiency.usedWeekKwh ?? 0) > (efficiency.usedTodayKwh ?? 0) && (
                 <span className="device-pill">
-                  Idag: <strong>{efficiency.copToday.toFixed(2).replace('.', ',')}×</strong> (
-                  {efficiency.producedTodayKwh} / {efficiency.usedTodayKwh} kWh)
+                  v.{efficiency.weekNumber}: <strong>{efficiency.copWeek.toFixed(2).replace('.', ',')}×</strong> (
+                  {efficiency.producedWeekKwh} / {efficiency.usedWeekKwh} kWh)
                 </span>
               )}
-              {efficiency.cop7d != null && (efficiency.daily?.length ?? 0) > 1 && (
+              {efficiency.copMonth != null && (efficiency.usedMonthKwh ?? 0) > (efficiency.usedWeekKwh ?? 0) && (
                 <span className="device-pill">
-                  7d: <strong>{efficiency.cop7d.toFixed(2).replace('.', ',')}×</strong> (
-                  {efficiency.produced7dKwh} / {efficiency.used7dKwh} kWh)
+                  Månad: <strong>{efficiency.copMonth.toFixed(2).replace('.', ',')}×</strong> (
+                  {efficiency.producedMonthKwh} / {efficiency.usedMonthKwh} kWh)
                 </span>
               )}
               {efficiency.copLifetime != null && (

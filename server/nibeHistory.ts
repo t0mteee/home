@@ -813,14 +813,46 @@ export class NibeElpatronTracker {
     const cop = (p: number | null | undefined, u: number | null | undefined, minUsed = 0.5) =>
       p != null && u != null && u >= minUsed && p > 0 ? Number((p / u).toFixed(2)) : null;
 
-    const todayKey = localDateKey(Date.now());
+    const now = new Date();
+    const todayKey = localDateKey(now.getTime());
     const today = days[todayKey];
-    const producedToday = today ? today.p1 - today.p0 : null;
-    const usedToday = today ? today.c1 - today.c0 : null;
+    const producedToday = today ? Math.max(0, today.p1 - today.p0) : null;
+    const usedToday = today ? Math.max(0, today.c1 - today.c0) : null;
+
+    // Current ISO week (Monday..today)
+    const dayOfWeek = (now.getDay() + 6) % 7; // 0 = Monday .. 6 = Sunday
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dayOfWeek);
+    const mondayKey = localDateKey(monday.getTime());
+    // ISO week number (Thursday rule)
+    const thu = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3);
+    const jan1 = new Date(thu.getFullYear(), 0, 1);
+    const weekNumber = Math.ceil(((thu.getTime() - jan1.getTime()) / 86_400_000 + 1) / 7);
+
+    const weekDays = keys.filter((k) => k >= mondayKey).map((k) => days[k]);
+    const producedWeek = weekDays.length
+      ? weekDays.reduce((s, d) => s + Math.max(0, d.p1 - d.p0), 0)
+      : null;
+    const usedWeek = weekDays.length
+      ? weekDays.reduce((s, d) => s + Math.max(0, d.c1 - d.c0), 0)
+      : null;
+
+    // Current calendar month (YYYY-MM)
+    const monthKey = todayKey.slice(0, 7);
+    const monthDays = keys.filter((k) => k.startsWith(monthKey)).map((k) => days[k]);
+    const producedMonth = monthDays.length
+      ? monthDays.reduce((s, d) => s + Math.max(0, d.p1 - d.p0), 0)
+      : null;
+    const usedMonth = monthDays.length
+      ? monthDays.reduce((s, d) => s + Math.max(0, d.c1 - d.c0), 0)
+      : null;
 
     const last7 = keys.slice(-7).map((k) => days[k]);
-    const produced7d = last7.length ? last7.reduce((s, d) => s + (d.p1 - d.p0), 0) : null;
-    const used7d = last7.length ? last7.reduce((s, d) => s + (d.c1 - d.c0), 0) : null;
+    const produced7d = last7.length
+      ? last7.reduce((s, d) => s + Math.max(0, d.p1 - d.p0), 0)
+      : null;
+    const used7d = last7.length
+      ? last7.reduce((s, d) => s + Math.max(0, d.c1 - d.c0), 0)
+      : null;
 
     // Per-day context from hourly samples (min GM, avg outdoor)
     const dayCtx = new Map<string, { minDm: number | null; outSum: number; outN: number }>();
@@ -848,7 +880,7 @@ export class NibeElpatronTracker {
         date: k,
         producedKwh,
         usedKwh,
-        cop: cop(producedKwh, usedKwh, 2),
+        cop: cop(producedKwh, usedKwh, 1),
         elpatronKwh: r2(this.state.dailyEnergy[k]?.elpatronKwh ?? 0),
         minDegreeMinutes: ctx?.minDm != null ? Math.round(ctx.minDm) : null,
         avgOutdoorTemp: ctx && ctx.outN > 0 ? Number((ctx.outSum / ctx.outN).toFixed(1)) : null,
@@ -858,10 +890,18 @@ export class NibeElpatronTracker {
     return {
       producedTodayKwh: producedToday,
       usedTodayKwh: usedToday,
-      copToday: cop(producedToday, usedToday, 2),
+      copToday: cop(producedToday, usedToday, 1),
+      weekNumber,
+      producedWeekKwh: producedWeek,
+      usedWeekKwh: usedWeek,
+      copWeek: cop(producedWeek, usedWeek, 1),
+      monthKey,
+      producedMonthKwh: producedMonth,
+      usedMonthKwh: usedMonth,
+      copMonth: cop(producedMonth, usedMonth, 1),
       produced7dKwh: produced7d,
       used7dKwh: used7d,
-      cop7d: cop(produced7d, used7d, 2),
+      cop7d: cop(produced7d, used7d, 1),
       producedLastHourKwh: c?.producedLastHourKwh ?? null,
       usedLastHourKwh: c?.usedLastHourKwh ?? null,
       copLastHour: cop(c?.producedLastHourKwh, c?.usedLastHourKwh, 0.1),

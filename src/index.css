@@ -2378,8 +2378,21 @@ select {
   font-weight: 600;
 }
 
+.nibe-metric-sub.is-alert-text {
+  color: var(--tone-alert);
+  font-weight: 600;
+}
+
 .nibe-metric-val.warn {
   color: var(--tone-warn);
+}
+
+.nibe-val-unit {
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  letter-spacing: 0;
 }
 
 /* Redesigned 4-card NIBE Overview Hero Grid */
@@ -2393,6 +2406,16 @@ select {
   border: 1px solid var(--border);
   gap: 5px;
   justify-content: space-between;
+}
+
+.nibe-hero-card.is-warn-card,
+.nibe-efficiency-card.is-warn-card {
+  border-color: color-mix(in srgb, var(--tone-warn) 45%, var(--border));
+}
+
+.nibe-hero-card.is-alert-card,
+.nibe-efficiency-card.is-alert-card {
+  border-color: color-mix(in srgb, var(--tone-alert) 55%, var(--border));
 }
 
 .nibe-metric-head {
@@ -2420,6 +2443,12 @@ select {
   background: var(--tone-good-soft);
   border-color: transparent;
   color: var(--tone-good);
+}
+
+.nibe-mini-pill.is-warn {
+  background: var(--tone-warn-soft);
+  border-color: transparent;
+  color: var(--tone-warn);
 }
 
 .nibe-mini-pill.is-alert {

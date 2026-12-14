@@ -293,7 +293,7 @@ export function NibeCard({
     startDm < 0
       ? Math.max(0, Math.min(100, Math.round((Math.abs(Math.min(0, curDm)) / Math.abs(startDm)) * 100)))
       : 0;
-  const gaugeTone = elpatronActive || marginDm <= 60 ? 'alert' : marginDm <= 220 ? 'warn' : 'good';
+  const gaugeTone = elpatronActive || marginDm <= 100 ? 'alert' : marginDm <= 300 ? 'warn' : 'good';
 
   const sourceLabel =
     nibe.source === 'nibe_hybrid'
@@ -458,17 +458,59 @@ export function NibeCard({
         <NibeEnergyView energy={nibe.energyBreakdown} efficiency={nibe.efficiency} />
       )}
 
-      {activeTab === 'overview' && (
+      {activeTab === 'overview' && (() => {
+        const primaryIndoorVal = primaryIndoorSensor?.tempC ?? nibe.indoorTemp;
+        const indoorTone =
+          primaryIndoorVal == null
+            ? ''
+            : primaryIndoorVal < autopilot.config.minIndoorTemp
+              ? 'alert'
+              : primaryIndoorVal < 20.0
+                ? 'warn'
+                : '';
+
+        const hwTone =
+          nibe.hotWaterMinutes != null
+            ? nibe.hotWaterMinutes >= 10
+              ? 'good'
+              : nibe.hotWaterMinutes >= 5
+                ? 'warn'
+                : 'alert'
+            : nibe.hotWaterTemp != null
+              ? nibe.hotWaterTemp >= 48
+                ? 'good'
+                : nibe.hotWaterTemp >= 42
+                  ? 'warn'
+                  : 'alert'
+              : '';
+
+        const elpMinToday = nibe.settings?.elpatronMinutesToday ?? 0;
+        const elpKwhToday = nibe.settings?.elpatronKwhToday ?? 0;
+        const heavyElpToday = elpKwhToday >= 5 || elpMinToday >= 120;
+        const compTone = elpatronActive
+          ? 'alert'
+          : heavyElpToday
+            ? 'warn'
+            : (nibe.compressorHz ?? 0) > 5
+              ? 'good'
+              : '';
+        const elpPillTone = elpatronActive
+          ? 'is-alert'
+          : heavyElpToday
+            ? 'is-warn'
+            : 'is-good';
+
+        return (
         <>
           {/* Tier 1: Primary 4-card hero KPI grid */}
           <div className="nibe-hero-grid">
             {/* 1. Temperatur (Inne + Trådlös + Ute) */}
-            <div className="nibe-metric nibe-hero-card">
+            <div className={`nibe-metric nibe-hero-card ${indoorTone === 'alert' ? 'is-alert-card' : ''}`}>
               <span className="nibe-metric-label">
                 {primaryIndoorSensor ? `Inne · ${primaryIndoorSensor.name}` : 'Temperatur'}
               </span>
-              <span className="nibe-metric-val">
-                {formatTemp(primaryIndoorSensor?.tempC ?? nibe.indoorTemp)}
+              <span className={`nibe-metric-val ${indoorTone}`}>
+                {formatTemp(primaryIndoorVal)}
               </span>
               <div className="nibe-metric-sub-stack">
                 {wirelessSensor ? (
@@ -490,7 +532,7 @@ export function NibeCard({
             </div>
 
             {/* 2. Varmvatten & Duschminuter */}
-            <div className="nibe-metric nibe-hero-card">
+            <div className={`nibe-metric nibe-hero-card ${hwTone === 'alert' ? 'is-alert-card' : ''}`}>
               <div className="nibe-metric-head">
                 <span className="nibe-metric-label">Varmvatten</span>
                 {nibe.settings?.hotWaterDemandLabel && (
@@ -499,26 +541,19 @@ export function NibeCard({
               </div>
               {nibe.hotWaterMinutes != null ? (
                 <>
-                  <span
-                    className={`nibe-metric-val ${
-                      nibe.hotWaterMinutes >= 10
-                        ? 'good'
-                        : nibe.hotWaterMinutes >= 5
-                          ? 'warn'
-                          : 'alert'
-                    }`}
-                  >
+                  <span className={`nibe-metric-val ${hwTone}`}>
                     {nibe.hotWaterMinutes} min
+                    <span className="nibe-val-unit"> dusch</span>
                   </span>
                   <div className="nibe-metric-sub-stack">
                     <span className="nibe-metric-sub">
-                      <Droplets size={11} /> Dusch · {formatTemp(nibe.hotWaterTemp)} topp
+                      <Droplets size={11} /> {formatTemp(nibe.hotWaterTemp)} topp
                     </span>
                   </div>
                 </>
               ) : (
                 <>
-                  <span className="nibe-metric-val good">{formatTemp(nibe.hotWaterTemp)}</span>
+                  <span className={`nibe-metric-val ${hwTone}`}>{formatTemp(nibe.hotWaterTemp)}</span>
                   <div className="nibe-metric-sub-stack">
                     <span className="nibe-metric-sub">Topp (BT7)</span>
                   </div>
@@ -527,7 +562,7 @@ export function NibeCard({
             </div>
 
             {/* 3. Gradminuter + tillsatsmarginal */}
-            <div className="nibe-metric nibe-hero-card">
+            <div className={`nibe-metric nibe-hero-card ${gaugeTone === 'alert' ? 'is-alert-card' : ''}`}>
               <span className="nibe-metric-label">Gradminuter</span>
               <span className={`nibe-metric-val ${gaugeTone}`}>
                 {nibe.degreeMinutes != null ? `${Math.round(nibe.degreeMinutes)} GM` : '—'}
@@ -535,26 +570,26 @@ export function NibeCard({
               <div className="meter-track nibe-mini-meter" title={`Start tillsats vid ${startDm} GM`}>
                 <div className={`meter-fill ${gaugeTone}`} style={{ width: `${progressPct}%` }} />
               </div>
-              <span className="nibe-metric-sub">
+              <span className={`nibe-metric-sub ${gaugeTone === 'alert' ? 'is-alert-text' : ''}`}>
                 {marginDm > 0 ? `${marginDm} GM kvar (${startDm})` : `Vid gräns (${startDm} GM)`}
               </span>
             </div>
 
             {/* 4. Kompressor & Elpatron */}
-            <div className="nibe-metric nibe-hero-card">
+            <div
+              className={`nibe-metric nibe-hero-card ${
+                elpatronActive ? 'is-alert-card' : heavyElpToday ? 'is-warn-card' : ''
+              }`}
+            >
               <div className="nibe-metric-head">
-                <span className="nibe-metric-label">Kompressor / Elp</span>
-                <span className={`nibe-mini-pill ${elpatronActive ? 'is-alert' : 'is-good'}`}>
+                <span className="nibe-metric-label">Kompressor</span>
+                <span className={`nibe-mini-pill ${elpPillTone}`}>
                   {elpatronActive
                     ? `Elp ${nibe.electricalAdditionKw?.toFixed(1).replace('.', ',')} kW`
                     : 'Elp av'}
                 </span>
               </div>
-              <span
-                className={`nibe-metric-val ${
-                  elpatronActive ? 'alert' : (nibe.compressorHz ?? 0) > 5 ? 'good' : ''
-                }`}
-              >
+              <span className={`nibe-metric-val ${compTone}`}>
                 {nibe.compressorHz != null
                   ? `${Math.round(nibe.compressorHz)} Hz`
                   : elpatronActive
@@ -562,10 +597,13 @@ export function NibeCard({
                     : '—'}
               </span>
               <div className="nibe-metric-sub-stack">
-                {nibe.settings && nibe.settings.elpatronMinutesToday > 0 ? (
-                  <span className="nibe-metric-sub is-warn-text">
-                    <Zap size={11} /> Elp {nibe.settings.elpatronMinutesToday} min idag (
-                    {formatKwh(nibe.settings.elpatronKwhToday, 1)})
+                {elpMinToday > 0 ? (
+                  <span
+                    className={`nibe-metric-sub ${
+                      elpatronActive || heavyElpToday ? 'is-alert-text' : 'is-warn-text'
+                    }`}
+                  >
+                    <Zap size={11} /> Elp {elpMinToday} min idag ({formatKwh(elpKwhToday, 1)})
                   </span>
                 ) : (
                   <span className="nibe-metric-sub">
@@ -582,7 +620,19 @@ export function NibeCard({
             const hasTodayCounter =
               eff?.producedTodayKwh != null &&
               eff?.usedTodayKwh != null &&
-              eff.usedTodayKwh >= 2;
+              eff.usedTodayKwh >= 1 &&
+              eff.producedTodayKwh > 0;
+            const hasWeekCounter =
+              eff?.producedWeekKwh != null &&
+              eff?.usedWeekKwh != null &&
+              eff.usedWeekKwh >= 1 &&
+              eff.producedWeekKwh > 0;
+            const hasMonthCounter =
+              eff?.producedMonthKwh != null &&
+              eff?.usedMonthKwh != null &&
+              eff.usedMonthKwh >= 1 &&
+              eff.producedMonthKwh > 0 &&
+              (eff.usedMonthKwh ?? 0) > (eff.usedWeekKwh ?? 0);
             const hasHour =
               eff?.producedLastHourKwh != null &&
               eff?.usedLastHourKwh != null &&
@@ -591,8 +641,6 @@ export function NibeCard({
               eff?.producedPowerKw != null &&
               eff?.usedPowerKw != null &&
               eff.usedPowerKw > 0.15;
-            const hasLifetime =
-              eff?.lifetimeProducedKwh != null && eff?.lifetimeUsedKwh != null;
 
             const primaryCop = hasTodayCounter
               ? eff.copToday
@@ -600,20 +648,22 @@ export function NibeCard({
                 ? eff.copLastHour
                 : hasNow
                   ? eff.copNow
-                  : (eff?.copLifetime ?? null);
+                  : (eff?.copWeek ?? eff?.copLifetime ?? null);
             const primaryScope = hasTodayCounter
               ? 'Idag'
               : hasHour
                 ? 'Senaste timmen'
                 : hasNow
                   ? 'Just nu'
-                  : 'Totalt';
+                  : eff?.weekNumber
+                    ? `v.${eff.weekNumber}`
+                    : 'Totalt';
             const copTone =
               primaryCop == null
                 ? 'neutral'
-                : primaryCop >= 3.0
+                : primaryCop >= 2.8
                   ? 'good'
-                  : primaryCop >= 2.3
+                  : primaryCop >= 2.0
                     ? 'warn'
                     : 'alert';
 
@@ -623,14 +673,24 @@ export function NibeCard({
                 maximumFractionDigits: dec,
               });
 
+            const monthShort = eff?.monthKey
+              ? new Date(`${eff.monthKey}-15T12:00:00`).toLocaleDateString('sv-SE', {
+                  month: 'short',
+                })
+              : null;
+
             const showEnergyBar = Boolean(
               eff || (nibe.energyBreakdown && nibe.energyBreakdown.today.totalKwh > 0),
             );
             if (!showEnergyBar) return null;
 
             return (
-              <div className="nibe-efficiency-card">
-                {eff && (hasTodayCounter || hasHour || hasNow || hasLifetime) && (
+              <div
+                className={`nibe-efficiency-card ${
+                  copTone === 'alert' ? 'is-alert-card' : copTone === 'warn' ? 'is-warn-card' : ''
+                }`}
+              >
+                {eff && (hasTodayCounter || hasHour || hasNow || hasWeekCounter) && (
                   <div className="nibe-efficiency-main">
                     <div className="nibe-cop-badge-wrap">
                       <span className="nibe-metric-label">
@@ -648,43 +708,65 @@ export function NibeCard({
                     </div>
 
                     <div className="nibe-energy-io-grid">
-                      {hasTodayCounter && (
+                      {hasTodayCounter ? (
                         <div className="nibe-io-cell">
                           <span>Idag (skapad / använd)</span>
                           <strong className="mono">
                             {eff.producedTodayKwh} / {eff.usedTodayKwh} kWh
                           </strong>
                         </div>
-                      )}
-                      {hasHour && (
+                      ) : hasHour ? (
                         <div className="nibe-io-cell">
                           <span>Senaste h (skapad / använd)</span>
                           <strong className="mono">
                             {fmtDec(eff.producedLastHourKwh!, 2)} / {fmtDec(eff.usedLastHourKwh!, 2)} kWh
-                            {eff.copLastHour != null && hasTodayCounter
-                              ? ` (${fmtDec(eff.copLastHour, 1)}×)`
-                              : ''}
                           </strong>
                         </div>
-                      )}
-                      {hasNow && !hasHour && (
+                      ) : hasNow ? (
                         <div className="nibe-io-cell">
                           <span>Effekt nu (skapad / använd)</span>
                           <strong className="mono">
                             {fmtDec(eff.producedPowerKw!, 2)} / {fmtDec(eff.usedPowerKw!, 2)} kW
                           </strong>
                         </div>
-                      )}
-                      {hasLifetime && (
+                      ) : null}
+
+                      {hasWeekCounter && (eff.usedWeekKwh ?? 0) > (eff.usedTodayKwh ?? 0) ? (
                         <div className="nibe-io-cell">
-                          <span>Totalt (skapad / använd)</span>
+                          <span>
+                            Vecka {eff.weekNumber ? `v.${eff.weekNumber}` : ''} (skapad / använd)
+                          </span>
                           <strong className="mono">
-                            {eff.lifetimeProducedKwh!.toLocaleString('sv-SE')} /{' '}
-                            {eff.lifetimeUsedKwh!.toLocaleString('sv-SE')} kWh
-                            {eff.copLifetime != null ? ` · ${fmtDec(eff.copLifetime, 1)}×` : ''}
+                            {eff.producedWeekKwh!.toLocaleString('sv-SE')} /{' '}
+                            {eff.usedWeekKwh!.toLocaleString('sv-SE')} kWh
+                            {eff.copWeek != null ? ` · ${fmtDec(eff.copWeek, 1)}×` : ''}
                           </strong>
                         </div>
-                      )}
+                      ) : hasMonthCounter ? (
+                        <div className="nibe-io-cell">
+                          <span>Månad ({monthShort})</span>
+                          <strong className="mono">
+                            {eff.producedMonthKwh!.toLocaleString('sv-SE')} /{' '}
+                            {eff.usedMonthKwh!.toLocaleString('sv-SE')} kWh
+                            {eff.copMonth != null ? ` · ${fmtDec(eff.copMonth, 1)}×` : ''}
+                          </strong>
+                        </div>
+                      ) : hasTodayCounter && hasHour ? (
+                        <div className="nibe-io-cell">
+                          <span>Senaste h (skapad / använd)</span>
+                          <strong className="mono">
+                            {fmtDec(eff.producedLastHourKwh!, 2)} / {fmtDec(eff.usedLastHourKwh!, 2)} kWh
+                            {eff.copLastHour != null ? ` · ${fmtDec(eff.copLastHour, 1)}×` : ''}
+                          </strong>
+                        </div>
+                      ) : eff.weekNumber ? (
+                        <div className="nibe-io-cell">
+                          <span>Idag &amp; v.{eff.weekNumber}</span>
+                          <strong className="mono" style={{ color: 'var(--ink-muted)', fontWeight: 500 }}>
+                            Samlar från NIBE…
+                          </strong>
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -1064,7 +1146,8 @@ export function NibeCard({
             </div>
           )}
         </>
-      )}
+        );
+      })()}
 
       {activeTab === 'elpatron' && (
         <div className="nibe-subpanel">

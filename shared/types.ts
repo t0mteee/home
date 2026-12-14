@@ -278,6 +278,14 @@ export interface NibeEfficiency {
   producedTodayKwh: number | null;
   usedTodayKwh: number | null;
   copToday: number | null;
+  weekNumber?: number | null;
+  producedWeekKwh?: number | null;
+  usedWeekKwh?: number | null;
+  copWeek?: number | null;
+  monthKey?: string | null;
+  producedMonthKwh?: number | null;
+  usedMonthKwh?: number | null;
+  copMonth?: number | null;
   produced7dKwh: number | null;
   used7dKwh: number | null;
   cop7d: number | null;
