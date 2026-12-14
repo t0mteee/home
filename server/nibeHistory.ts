@@ -26,7 +26,11 @@ interface PersistedHistory {
   lastEnergySampleAt: number | null;
   trackingSince: string | null;
   diagnostics: NibeDiagnosticAlert[];
-  energyCounterDays: Record<string, { p0: number; c0: number; p1: number; c1: number }>;
+  energyCounterDays: Record<
+    string,
+    { p0: number; c0: number; p1: number; c1: number; accP?: number; accC?: number; seeded?: boolean }
+  >;
+  lastCurHour?: { p: number; c: number; date: string } | null;
 }
 
 const MAX_EVENTS = 40;
@@ -154,6 +158,7 @@ export class NibeElpatronTracker {
             parsed?.energyCounterDays && typeof parsed.energyCounterDays === 'object'
               ? parsed.energyCounterDays
               : {},
+          lastCurHour: parsed?.lastCurHour ?? null,
         };
 
         // One-time smart backfill from existing hourlySamples if dailyEnergy is empty
@@ -254,34 +259,88 @@ export class NibeElpatronTracker {
     }
   }
 
-  /** Snapshot NIBE's lifetime production/consumption counters per local day (first & last value). */
+  /**
+   * Track NIBE's produced & used energy per local day combining:
+   * - 0.01 kWh live current-hour accumulators (25133-25142) for smooth real-time updates
+   * - Lifetime integer counters (28392/28393) as floor so downtime is never missed
+   */
   private recordCounters(nibe: NibeTelemetry): boolean {
-    const P = nibe.energyCounters?.lifetimeProducedKwh;
-    const C = nibe.energyCounters?.lifetimeUsedKwh;
-    if (P == null || C == null) return false;
-    const now = Date.now();
+    const c = nibe.energyCounters;
+    if (!c) return false;
+    const P = c.lifetimeProducedKwh;
+    const C = c.lifetimeUsedKwh;
+    const curP = c.producedCurrentHourKwh ?? null;
+    const curC = c.usedCurrentHourKwh ?? null;
+    if (P == null && C == null && curP == null && curC == null) return false;
+
+    const nowDate = new Date();
+    const now = nowDate.getTime();
     const key = localDateKey(now);
     const days = this.state.energyCounterDays;
+    let dirty = false;
+
     let d = days[key];
     if (!d) {
       const yesterdayKey = localDateKey(now - 24 * 3600_000);
       const prev = days[yesterdayKey];
-      // Continue from yesterday's last reading so the whole day is counted
-      d = prev && P >= prev.p1 && C >= prev.c1
-        ? { p0: prev.p1, c0: prev.c1, p1: P, c1: C }
-        : { p0: P, c0: C, p1: P, c1: C };
+      const baseP = P ?? 0;
+      const baseC = C ?? 0;
+      d =
+        prev && P != null && C != null && P >= prev.p1 && C >= prev.c1
+          ? { p0: prev.p1, c0: prev.c1, p1: P, c1: C, accP: 0, accC: 0 }
+          : { p0: baseP, c0: baseC, p1: baseP, c1: baseC, accP: 0, accC: 0 };
       days[key] = d;
       const sorted = Object.keys(days).sort();
       for (const k of sorted.slice(0, Math.max(0, sorted.length - MAX_DAILY_ENERGY_DAYS))) {
         delete days[k];
       }
-      return true;
+      dirty = true;
     }
-    if (P < d.p1 || C < d.c1) return false; // counter reset / glitch
-    if (P === d.p1 && C === d.c1) return false;
-    d.p1 = P;
-    d.c1 = C;
-    return true;
+
+    if (P != null && C != null && P >= d.p1 && C >= d.c1 && (P !== d.p1 || C !== d.c1)) {
+      d.p1 = P;
+      d.c1 = C;
+      dirty = true;
+    }
+
+    if (curP != null && curC != null) {
+      if (d.accP == null) d.accP = Math.max(0, d.p1 - d.p0);
+      if (d.accC == null) d.accC = Math.max(0, d.c1 - d.c0);
+
+      const last = this.state.lastCurHour;
+      if (!d.seeded && d.accC < 0.2) {
+        // First time tracking today (e.g. mid-day deploy): seed with NIBE's own current-hour + past-hour energy log
+        const seedLastP = nowDate.getHours() >= 1 ? (c.producedLastHourKwh ?? 0) : 0;
+        const seedLastC = nowDate.getHours() >= 1 ? (c.usedLastHourKwh ?? 0) : 0;
+        d.accP = r2(Math.max(d.accP, curP + seedLastP));
+        d.accC = r2(Math.max(d.accC, curC + seedLastC));
+        d.seeded = true;
+        dirty = true;
+      } else if (last) {
+        let deltaP = 0;
+        let deltaC = 0;
+        if (last.date === key && curP >= last.p && curC >= last.c) {
+          deltaP = curP - last.p;
+          deltaC = curC - last.c;
+        } else if (last.date !== key || curP < last.p || curC < last.c) {
+          // Top-of-hour or midnight reset of NIBE's current-hour accumulator
+          deltaP = curP;
+          deltaC = curC;
+        }
+        if (deltaP > 0.001 || deltaC > 0.001) {
+          d.accP = r2(d.accP + deltaP);
+          d.accC = r2(d.accC + deltaC);
+          dirty = true;
+        }
+      }
+
+      if (!last || last.p !== curP || last.c !== curC || last.date !== key) {
+        this.state.lastCurHour = { p: curP, c: curC, date: key };
+        dirty = true;
+      }
+    }
+
+    return dirty;
   }
 
   recordSample(nibe: NibeTelemetry, currentPriceSek: number | null = null) {
@@ -813,11 +872,16 @@ export class NibeElpatronTracker {
     const cop = (p: number | null | undefined, u: number | null | undefined, minUsed = 0.5) =>
       p != null && u != null && u >= minUsed && p > 0 ? Number((p / u).toFixed(2)) : null;
 
+    const dayProd = (d: { p0: number; p1: number; accP?: number }) =>
+      r2(Math.max(d.accP ?? 0, Math.max(0, d.p1 - d.p0)));
+    const dayUsed = (d: { c0: number; c1: number; accC?: number }) =>
+      r2(Math.max(d.accC ?? 0, Math.max(0, d.c1 - d.c0)));
+
     const now = new Date();
     const todayKey = localDateKey(now.getTime());
     const today = days[todayKey];
-    const producedToday = today ? Math.max(0, today.p1 - today.p0) : null;
-    const usedToday = today ? Math.max(0, today.c1 - today.c0) : null;
+    const producedToday = today ? dayProd(today) : null;
+    const usedToday = today ? dayUsed(today) : null;
 
     // Current ISO week (Monday..today)
     const dayOfWeek = (now.getDay() + 6) % 7; // 0 = Monday .. 6 = Sunday
@@ -830,28 +894,28 @@ export class NibeElpatronTracker {
 
     const weekDays = keys.filter((k) => k >= mondayKey).map((k) => days[k]);
     const producedWeek = weekDays.length
-      ? weekDays.reduce((s, d) => s + Math.max(0, d.p1 - d.p0), 0)
+      ? r2(weekDays.reduce((s, d) => s + dayProd(d), 0))
       : null;
     const usedWeek = weekDays.length
-      ? weekDays.reduce((s, d) => s + Math.max(0, d.c1 - d.c0), 0)
+      ? r2(weekDays.reduce((s, d) => s + dayUsed(d), 0))
       : null;
 
     // Current calendar month (YYYY-MM)
     const monthKey = todayKey.slice(0, 7);
     const monthDays = keys.filter((k) => k.startsWith(monthKey)).map((k) => days[k]);
     const producedMonth = monthDays.length
-      ? monthDays.reduce((s, d) => s + Math.max(0, d.p1 - d.p0), 0)
+      ? r2(monthDays.reduce((s, d) => s + dayProd(d), 0))
       : null;
     const usedMonth = monthDays.length
-      ? monthDays.reduce((s, d) => s + Math.max(0, d.c1 - d.c0), 0)
+      ? r2(monthDays.reduce((s, d) => s + dayUsed(d), 0))
       : null;
 
     const last7 = keys.slice(-7).map((k) => days[k]);
     const produced7d = last7.length
-      ? last7.reduce((s, d) => s + Math.max(0, d.p1 - d.p0), 0)
+      ? r2(last7.reduce((s, d) => s + dayProd(d), 0))
       : null;
     const used7d = last7.length
-      ? last7.reduce((s, d) => s + Math.max(0, d.c1 - d.c0), 0)
+      ? r2(last7.reduce((s, d) => s + dayUsed(d), 0))
       : null;
 
     // Per-day context from hourly samples (min GM, avg outdoor)
@@ -873,14 +937,14 @@ export class NibeElpatronTracker {
 
     const daily: NibeEfficiencyDay[] = keys.slice(-14).map((k) => {
       const d = days[k];
-      const producedKwh = Math.max(0, d.p1 - d.p0);
-      const usedKwh = Math.max(0, d.c1 - d.c0);
+      const producedKwh = dayProd(d);
+      const usedKwh = dayUsed(d);
       const ctx = dayCtx.get(k);
       return {
         date: k,
         producedKwh,
         usedKwh,
-        cop: cop(producedKwh, usedKwh, 1),
+        cop: cop(producedKwh, usedKwh, 0.2),
         elpatronKwh: r2(this.state.dailyEnergy[k]?.elpatronKwh ?? 0),
         minDegreeMinutes: ctx?.minDm != null ? Math.round(ctx.minDm) : null,
         avgOutdoorTemp: ctx && ctx.outN > 0 ? Number((ctx.outSum / ctx.outN).toFixed(1)) : null,
@@ -890,18 +954,18 @@ export class NibeElpatronTracker {
     return {
       producedTodayKwh: producedToday,
       usedTodayKwh: usedToday,
-      copToday: cop(producedToday, usedToday, 1),
+      copToday: cop(producedToday, usedToday, 0.2),
       weekNumber,
       producedWeekKwh: producedWeek,
       usedWeekKwh: usedWeek,
-      copWeek: cop(producedWeek, usedWeek, 1),
+      copWeek: cop(producedWeek, usedWeek, 0.2),
       monthKey,
       producedMonthKwh: producedMonth,
       usedMonthKwh: usedMonth,
-      copMonth: cop(producedMonth, usedMonth, 1),
+      copMonth: cop(producedMonth, usedMonth, 0.2),
       produced7dKwh: produced7d,
       used7dKwh: used7d,
-      cop7d: cop(produced7d, used7d, 1),
+      cop7d: cop(produced7d, used7d, 0.2),
       producedLastHourKwh: c?.producedLastHourKwh ?? null,
       usedLastHourKwh: c?.usedLastHourKwh ?? null,
       copLastHour: cop(c?.producedLastHourKwh, c?.usedLastHourKwh, 0.1),

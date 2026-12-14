@@ -257,6 +257,8 @@ export interface NibeTelemetry {
 export interface NibeEnergyCounters {
   lifetimeProducedKwh: number | null; // 28392 Tot. production
   lifetimeUsedKwh: number | null; // 28393 Tot. consumption
+  producedCurrentHourKwh?: number | null; // 25133 + 25134 (0.01 kWh live current hour)
+  usedCurrentHourKwh?: number | null; // 25137 + 25138 + 25141 + 25142 (0.01 kWh live current hour)
   producedLastHourKwh: number | null; // 25154 + 25155
   usedLastHourKwh: number | null; // 25158 + 25159 + 25162 + 25163
   additionLastHourKwh: number | null; // 25162 + 25163

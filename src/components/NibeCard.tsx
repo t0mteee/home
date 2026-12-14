@@ -543,7 +543,6 @@ export function NibeCard({
                 <>
                   <span className={`nibe-metric-val ${hwTone}`}>
                     {nibe.hotWaterMinutes} min
-                    <span className="nibe-val-unit"> dusch</span>
                   </span>
                   <div className="nibe-metric-sub-stack">
                     <span className="nibe-metric-sub">
@@ -620,19 +619,19 @@ export function NibeCard({
             const hasTodayCounter =
               eff?.producedTodayKwh != null &&
               eff?.usedTodayKwh != null &&
-              eff.usedTodayKwh >= 1 &&
+              eff.usedTodayKwh >= 0.2 &&
               eff.producedTodayKwh > 0;
             const hasWeekCounter =
               eff?.producedWeekKwh != null &&
               eff?.usedWeekKwh != null &&
-              eff.usedWeekKwh >= 1 &&
+              eff.usedWeekKwh >= 0.2 &&
               eff.producedWeekKwh > 0;
             const hasMonthCounter =
               eff?.producedMonthKwh != null &&
               eff?.usedMonthKwh != null &&
-              eff.usedMonthKwh >= 1 &&
+              eff.usedMonthKwh >= 0.2 &&
               eff.producedMonthKwh > 0 &&
-              (eff.usedMonthKwh ?? 0) > (eff.usedWeekKwh ?? 0);
+              (eff.usedMonthKwh ?? 0) > (eff.usedWeekKwh ?? 0) + 0.5;
             const hasHour =
               eff?.producedLastHourKwh != null &&
               eff?.usedLastHourKwh != null &&
@@ -672,6 +671,10 @@ export function NibeCard({
                 minimumFractionDigits: dec,
                 maximumFractionDigits: dec,
               });
+            const fmtKwhPair = (p: number, u: number) => {
+              const dec = p >= 100 ? 0 : 1;
+              return `${fmtDec(p, dec)} / ${fmtDec(u, dec)} kWh`;
+            };
 
             const monthShort = eff?.monthKey
               ? new Date(`${eff.monthKey}-15T12:00:00`).toLocaleDateString('sv-SE', {
@@ -712,7 +715,7 @@ export function NibeCard({
                         <div className="nibe-io-cell">
                           <span>Idag (skapad / använd)</span>
                           <strong className="mono">
-                            {eff.producedTodayKwh} / {eff.usedTodayKwh} kWh
+                            {fmtKwhPair(eff.producedTodayKwh!, eff.usedTodayKwh!)}
                           </strong>
                         </div>
                       ) : hasHour ? (
@@ -731,39 +734,24 @@ export function NibeCard({
                         </div>
                       ) : null}
 
-                      {hasWeekCounter && (eff.usedWeekKwh ?? 0) > (eff.usedTodayKwh ?? 0) ? (
+                      {hasWeekCounter ? (
                         <div className="nibe-io-cell">
                           <span>
                             Vecka {eff.weekNumber ? `v.${eff.weekNumber}` : ''} (skapad / använd)
                           </span>
                           <strong className="mono">
-                            {eff.producedWeekKwh!.toLocaleString('sv-SE')} /{' '}
-                            {eff.usedWeekKwh!.toLocaleString('sv-SE')} kWh
+                            {fmtKwhPair(eff.producedWeekKwh!, eff.usedWeekKwh!)}
                             {eff.copWeek != null ? ` · ${fmtDec(eff.copWeek, 1)}×` : ''}
                           </strong>
                         </div>
-                      ) : hasMonthCounter ? (
+                      ) : null}
+
+                      {hasMonthCounter ? (
                         <div className="nibe-io-cell">
                           <span>Månad ({monthShort})</span>
                           <strong className="mono">
-                            {eff.producedMonthKwh!.toLocaleString('sv-SE')} /{' '}
-                            {eff.usedMonthKwh!.toLocaleString('sv-SE')} kWh
+                            {fmtKwhPair(eff.producedMonthKwh!, eff.usedMonthKwh!)}
                             {eff.copMonth != null ? ` · ${fmtDec(eff.copMonth, 1)}×` : ''}
-                          </strong>
-                        </div>
-                      ) : hasTodayCounter && hasHour ? (
-                        <div className="nibe-io-cell">
-                          <span>Senaste h (skapad / använd)</span>
-                          <strong className="mono">
-                            {fmtDec(eff.producedLastHourKwh!, 2)} / {fmtDec(eff.usedLastHourKwh!, 2)} kWh
-                            {eff.copLastHour != null ? ` · ${fmtDec(eff.copLastHour, 1)}×` : ''}
-                          </strong>
-                        </div>
-                      ) : eff.weekNumber ? (
-                        <div className="nibe-io-cell">
-                          <span>Idag &amp; v.{eff.weekNumber}</span>
-                          <strong className="mono" style={{ color: 'var(--ink-muted)', fontWeight: 500 }}>
-                            Samlar från NIBE…
                           </strong>
                         </div>
                       ) : null}

@@ -680,6 +680,8 @@ export class MyUplinkClient {
       }
       return found ? Number(sum.toFixed(2)) : null;
     };
+    const producedCurrentHourKwh = sumKwh(['25133', '25134']);
+    const usedCurrentHourKwh = sumKwh(['25137', '25138', '25141', '25142']);
     const producedLastHourKwh = sumKwh(['25154', '25155']);
     const usedLastHourKwh = sumKwh(['25158', '25159', '25162', '25163']);
     const additionLastHourKwh = sumKwh(['25162', '25163']);
@@ -688,6 +690,8 @@ export class MyUplinkClient {
         totConsPt ||
         prodPowerPt ||
         usedPowerPt ||
+        producedCurrentHourKwh != null ||
+        usedCurrentHourKwh != null ||
         producedLastHourKwh != null ||
         usedLastHourKwh != null,
     );
@@ -738,6 +742,8 @@ export class MyUplinkClient {
         ? {
             lifetimeProducedKwh: totProdPt ? Math.round(totProdPt.value) : null,
             lifetimeUsedKwh: totConsPt ? Math.round(totConsPt.value) : null,
+            producedCurrentHourKwh,
+            usedCurrentHourKwh,
             producedLastHourKwh,
             usedLastHourKwh,
             additionLastHourKwh,
