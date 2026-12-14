@@ -365,11 +365,15 @@ export class NibeAutopilotManager {
     };
 
     // Rule 1: Optional Elpatron block during expensive peaks (via Modbus AUX 2740=3)
+    // Allow blocking down to -15 °C if indoor temp is comfortably above minIndoorTemp (otherwise -10 °C fallback)
+    const outdoorSafeForBlock =
+      outdoor == null
+        ? true
+        : indoor != null && indoor >= cfg.minIndoorTemp + 0.5
+          ? outdoor > -15
+          : outdoor > -10;
     const shouldBlockElpatron =
-      cfg.blockElpatronOnPeak &&
-      isExpensive &&
-      indoorOk &&
-      (outdoor == null || outdoor > -10);
+      cfg.blockElpatronOnPeak && isExpensive && indoorOk && outdoorSafeForBlock;
 
     if (shouldBlockElpatron && !this.state.managedElpatronBlock) {
       if (await tryWrite({ type: 'block_addition', block: true }, 'Elpatron-spärr')) {
@@ -388,8 +392,16 @@ export class NibeAutopilotManager {
     }
 
     // Rule 2: Compressor-safe Hot Water Boost (reg 56 = Lyx)
+    // Skip opportunistic HW boost when GM is already deep (<-700 GM) so we don't starve heating into elpatron!
     const needsHotWater = hwTemp == null || hwTemp < 54.5;
-    if (cfg.hotWaterBoostEnabled && (isVeryCheap || solarSurplus) && needsHotWater && !elpatronActive) {
+    const dmSafeForHwBoost = dm == null || dm > -700 || (hwTemp != null && hwTemp < 42);
+    if (
+      cfg.hotWaterBoostEnabled &&
+      (isVeryCheap || solarSurplus) &&
+      needsHotWater &&
+      dmSafeForHwBoost &&
+      !elpatronActive
+    ) {
       const reason = solarSurplus
         ? `Solöverskott (${Math.round(exportW)} W) — höjer varmvatten via kompressor (Lyx).`
         : `Mycket billigt elpris (${currentPrice?.total.toFixed(2).replace('.', ',')} kr) — laddar varmvatten via kompressor (Lyx).`;

@@ -3,6 +3,8 @@ import path from 'node:path';
 import type {
   NibeDailyEnergy,
   NibeDiagnosticAlert,
+  NibeEfficiency,
+  NibeEfficiencyDay,
   NibeElpatronEvent,
   NibeEnergyOverview,
   NibeHistorySample,
@@ -24,6 +26,7 @@ interface PersistedHistory {
   lastEnergySampleAt: number | null;
   trackingSince: string | null;
   diagnostics: NibeDiagnosticAlert[];
+  energyCounterDays: Record<string, { p0: number; c0: number; p1: number; c1: number }>;
 }
 
 const MAX_EVENTS = 40;
@@ -112,6 +115,7 @@ export class NibeElpatronTracker {
     lastEnergySampleAt: null,
     trackingSince: null,
     diagnostics: [],
+    energyCounterDays: {},
   };
   // In-memory timers to avoid false alarms from transient hot-water/defrost transitions
   private lastHotWaterOrDefrostAt = 0;
@@ -146,6 +150,10 @@ export class NibeElpatronTracker {
           diagnostics: Array.isArray(parsed?.diagnostics)
             ? parsed.diagnostics.slice(0, MAX_DIAGNOSTICS)
             : [],
+          energyCounterDays:
+            parsed?.energyCounterDays && typeof parsed.energyCounterDays === 'object'
+              ? parsed.energyCounterDays
+              : {},
         };
 
         // One-time smart backfill from existing hourlySamples if dailyEnergy is empty
@@ -166,6 +174,7 @@ export class NibeElpatronTracker {
         lastEnergySampleAt: null,
         trackingSince: null,
         diagnostics: [],
+        energyCounterDays: {},
       };
     }
   }
@@ -245,11 +254,41 @@ export class NibeElpatronTracker {
     }
   }
 
+  /** Snapshot NIBE's lifetime production/consumption counters per local day (first & last value). */
+  private recordCounters(nibe: NibeTelemetry): boolean {
+    const P = nibe.energyCounters?.lifetimeProducedKwh;
+    const C = nibe.energyCounters?.lifetimeUsedKwh;
+    if (P == null || C == null) return false;
+    const now = Date.now();
+    const key = localDateKey(now);
+    const days = this.state.energyCounterDays;
+    let d = days[key];
+    if (!d) {
+      const yesterdayKey = localDateKey(now - 24 * 3600_000);
+      const prev = days[yesterdayKey];
+      // Continue from yesterday's last reading so the whole day is counted
+      d = prev && P >= prev.p1 && C >= prev.c1
+        ? { p0: prev.p1, c0: prev.c1, p1: P, c1: C }
+        : { p0: P, c0: C, p1: P, c1: C };
+      days[key] = d;
+      const sorted = Object.keys(days).sort();
+      for (const k of sorted.slice(0, Math.max(0, sorted.length - MAX_DAILY_ENERGY_DAYS))) {
+        delete days[k];
+      }
+      return true;
+    }
+    if (P < d.p1 || C < d.c1) return false; // counter reset / glitch
+    if (P === d.p1 && C === d.c1) return false;
+    d.p1 = P;
+    d.c1 = C;
+    return true;
+  }
+
   recordSample(nibe: NibeTelemetry, currentPriceSek: number | null = null) {
     if (!nibe.connected) return;
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
-    let dirty = false;
+    let dirty = this.recordCounters(nibe);
 
     const mode = classifyOperatingMode(nibe);
     const powerW = estimateNibeElectricalPowerW(nibe);
@@ -762,6 +801,77 @@ export class NibeElpatronTracker {
       daily: allDaily,
       estimatedPowerW: estimateNibeElectricalPowerW(nibe),
       trackingSince: this.state.trackingSince,
+    };
+  }
+
+  getEfficiency(nibe: NibeTelemetry): NibeEfficiency | null {
+    const c = nibe.energyCounters ?? null;
+    const days = this.state.energyCounterDays;
+    const keys = Object.keys(days).sort();
+    if (!c && keys.length === 0) return null;
+
+    const cop = (p: number | null | undefined, u: number | null | undefined, minUsed = 0.5) =>
+      p != null && u != null && u >= minUsed && p > 0 ? Number((p / u).toFixed(2)) : null;
+
+    const todayKey = localDateKey(Date.now());
+    const today = days[todayKey];
+    const producedToday = today ? today.p1 - today.p0 : null;
+    const usedToday = today ? today.c1 - today.c0 : null;
+
+    const last7 = keys.slice(-7).map((k) => days[k]);
+    const produced7d = last7.length ? last7.reduce((s, d) => s + (d.p1 - d.p0), 0) : null;
+    const used7d = last7.length ? last7.reduce((s, d) => s + (d.c1 - d.c0), 0) : null;
+
+    // Per-day context from hourly samples (min GM, avg outdoor)
+    const dayCtx = new Map<string, { minDm: number | null; outSum: number; outN: number }>();
+    for (const s of this.state.hourlySamples) {
+      const ms = Date.parse(s.t);
+      if (!Number.isFinite(ms)) continue;
+      const k = localDateKey(ms);
+      const ctx = dayCtx.get(k) ?? { minDm: null, outSum: 0, outN: 0 };
+      if (s.degreeMinutes != null) {
+        ctx.minDm = ctx.minDm == null ? s.degreeMinutes : Math.min(ctx.minDm, s.degreeMinutes);
+      }
+      if (s.outdoorTemp != null) {
+        ctx.outSum += s.outdoorTemp;
+        ctx.outN += 1;
+      }
+      dayCtx.set(k, ctx);
+    }
+
+    const daily: NibeEfficiencyDay[] = keys.slice(-14).map((k) => {
+      const d = days[k];
+      const producedKwh = Math.max(0, d.p1 - d.p0);
+      const usedKwh = Math.max(0, d.c1 - d.c0);
+      const ctx = dayCtx.get(k);
+      return {
+        date: k,
+        producedKwh,
+        usedKwh,
+        cop: cop(producedKwh, usedKwh, 2),
+        elpatronKwh: r2(this.state.dailyEnergy[k]?.elpatronKwh ?? 0),
+        minDegreeMinutes: ctx?.minDm != null ? Math.round(ctx.minDm) : null,
+        avgOutdoorTemp: ctx && ctx.outN > 0 ? Number((ctx.outSum / ctx.outN).toFixed(1)) : null,
+      };
+    });
+
+    return {
+      producedTodayKwh: producedToday,
+      usedTodayKwh: usedToday,
+      copToday: cop(producedToday, usedToday, 2),
+      produced7dKwh: produced7d,
+      used7dKwh: used7d,
+      cop7d: cop(produced7d, used7d, 2),
+      producedLastHourKwh: c?.producedLastHourKwh ?? null,
+      usedLastHourKwh: c?.usedLastHourKwh ?? null,
+      copLastHour: cop(c?.producedLastHourKwh, c?.usedLastHourKwh, 0.1),
+      producedPowerKw: c?.producedPowerKw ?? null,
+      usedPowerKw: c?.usedPowerKw ?? null,
+      copNow: cop(c?.producedPowerKw, c?.usedPowerKw, 0.2),
+      copLifetime: cop(c?.lifetimeProducedKwh, c?.lifetimeUsedKwh, 10),
+      lifetimeProducedKwh: c?.lifetimeProducedKwh ?? null,
+      lifetimeUsedKwh: c?.lifetimeUsedKwh ?? null,
+      daily,
     };
   }
 

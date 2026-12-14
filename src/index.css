@@ -2373,6 +2373,247 @@ select {
   margin-top: 2px;
 }
 
+.nibe-metric-sub.is-warn-text {
+  color: var(--tone-warn);
+  font-weight: 600;
+}
+
+.nibe-metric-val.warn {
+  color: var(--tone-warn);
+}
+
+/* Redesigned 4-card NIBE Overview Hero Grid */
+.nibe-hero-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nibe-hero-card {
+  border: 1px solid var(--border);
+  gap: 5px;
+  justify-content: space-between;
+}
+
+.nibe-metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.nibe-mini-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.nibe-mini-pill.is-good {
+  background: var(--tone-good-soft);
+  border-color: transparent;
+  color: var(--tone-good);
+}
+
+.nibe-mini-pill.is-alert {
+  background: var(--tone-alert-soft);
+  border-color: transparent;
+  color: var(--tone-alert);
+}
+
+.nibe-metric-sub-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 1px;
+}
+
+.nibe-mini-meter {
+  height: 5px;
+  margin: 2px 0 1px;
+}
+
+/* Tier 2: Verkningsgrad (COP) + Skapad vs Använd energi */
+.nibe-efficiency-card {
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.nibe-efficiency-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  flex-wrap: wrap;
+}
+
+.nibe-cop-badge-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 132px;
+}
+
+.nibe-cop-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.nibe-cop-big {
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.nibe-cop-big.good {
+  color: var(--tone-good);
+}
+
+.nibe-cop-big.warn {
+  color: var(--tone-warn);
+}
+
+.nibe-cop-big.alert {
+  color: var(--tone-alert);
+}
+
+.nibe-cop-caption {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+}
+
+.nibe-energy-io-grid {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+
+.nibe-io-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nibe-io-cell span {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.nibe-io-cell strong {
+  font-size: 0.86rem;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.nibe-efficiency-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 14px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+  transition: background 0.15s ease;
+}
+
+.nibe-efficiency-footer:hover {
+  background: var(--surface-hover, rgba(127, 127, 127, 0.06));
+}
+
+.nibe-efficiency-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nibe-efficiency-split strong {
+  color: var(--ink);
+}
+
+.nibe-efficiency-link {
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.nibe-tech-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 10px 14px;
+}
+
+.stat-sub {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+}
+
+/* Energi tab COP summary strip */
+.nibe-cop-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+}
+
+.nibe-cop-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.nibe-cop-summary-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+@container (max-width: 560px) {
+  .nibe-hero-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .nibe-energy-io-grid {
+    justify-content: flex-start;
+  }
+}
+
 /* Autopilot Evaluation Scorecard */
 .eval-scorecard {
   padding: 11px 13px;
@@ -3402,9 +3643,14 @@ body {
   }
 
   .nibe-metrics-grid,
-  .nibe-metrics-grid.has-five {
+  .nibe-metrics-grid.has-five,
+  .nibe-hero-grid {
     grid-template-columns: repeat(2, 1fr);
     gap: 8px;
+  }
+
+  .nibe-energy-io-grid {
+    justify-content: flex-start;
   }
 
   .settings-mini-grid,

@@ -1,10 +1,11 @@
-import { Droplets, Flame, Zap } from 'lucide-react';
+import { Droplets, Flame, Gauge, Zap } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { NibeDailyEnergy, NibeEnergyOverview } from '../../shared/types';
+import type { NibeDailyEnergy, NibeEfficiency, NibeEnergyOverview } from '../../shared/types';
 import { formatKwh, formatSek } from '../utils/format';
 
 interface NibeEnergyViewProps {
   energy?: NibeEnergyOverview;
+  efficiency?: NibeEfficiency | null;
 }
 
 type EnergyRange = 7 | 14 | 30;
@@ -28,7 +29,7 @@ function formatDayFull(dateStr: string, todayStr: string): string {
     .replace('.', '');
 }
 
-export function NibeEnergyView({ energy }: NibeEnergyViewProps) {
+export function NibeEnergyView({ energy, efficiency }: NibeEnergyViewProps) {
   const [range, setRange] = useState<EnergyRange>(7);
   const [metric, setMetric] = useState<EnergyMetric>('kwh');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -221,27 +222,79 @@ export function NibeEnergyView({ energy }: NibeEnergyViewProps) {
         </div>
       </div>
 
-      {/* Selected / hovered day readout */}
-      <div className="nibe-chart-readout">
-        <strong>{formatDayFull(activeDay.date, todayStr)}</strong>
-        <span className="mono">
-          Totalt: {formatKwh(activeDay.totalKwh, 1)} ({formatSek(activeDay.totalCostSek, 1)})
-        </span>
-        <span className="mono" style={{ color: 'var(--accent)' }}>
-          <Flame size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
-          Värme: {formatKwh(activeDay.heatingKwh, 1)} ({formatSek(activeDay.heatingCostSek, 1)})
-        </span>
-        <span className="mono" style={{ color: 'var(--tone-warn)' }}>
-          <Droplets size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
-          Vatten: {formatKwh(activeDay.hotWaterKwh, 1)} ({formatSek(activeDay.hotWaterCostSek, 1)})
-        </span>
-        {activeDay.elpatronKwh > 0.05 && (
-          <span className="mono" style={{ color: 'var(--tone-alert)' }}>
-            <Zap size={11} style={{ verticalAlign: -1, marginRight: 2 }} />
-            Elpatron: {formatKwh(activeDay.elpatronKwh, 1)}
-          </span>
+      {/* Efficiency / COP summary from NIBE's own counters */}
+      {efficiency &&
+        (efficiency.copLastHour != null ||
+          efficiency.copToday != null ||
+          efficiency.copLifetime != null) && (
+          <div className="nibe-cop-summary-bar">
+            <span className="nibe-cop-summary-title">
+              <Gauge size={13} />
+              Verkningsgrad (NIBE-räknare)
+            </span>
+            <div className="nibe-cop-summary-pills">
+              {efficiency.copLastHour != null && (
+                <span className="device-pill">
+                  Senaste h: <strong>{efficiency.copLastHour.toFixed(2).replace('.', ',')}×</strong> (
+                  {efficiency.producedLastHourKwh?.toFixed(1).replace('.', ',')} /{' '}
+                  {efficiency.usedLastHourKwh?.toFixed(1).replace('.', ',')} kWh)
+                </span>
+              )}
+              {efficiency.copToday != null && (
+                <span className="device-pill">
+                  Idag: <strong>{efficiency.copToday.toFixed(2).replace('.', ',')}×</strong> (
+                  {efficiency.producedTodayKwh} / {efficiency.usedTodayKwh} kWh)
+                </span>
+              )}
+              {efficiency.cop7d != null && (efficiency.daily?.length ?? 0) > 1 && (
+                <span className="device-pill">
+                  7d: <strong>{efficiency.cop7d.toFixed(2).replace('.', ',')}×</strong> (
+                  {efficiency.produced7dKwh} / {efficiency.used7dKwh} kWh)
+                </span>
+              )}
+              {efficiency.copLifetime != null && (
+                <span className="device-pill">
+                  Totalt: <strong>{efficiency.copLifetime.toFixed(2).replace('.', ',')}×</strong> (
+                  {efficiency.lifetimeProducedKwh?.toLocaleString('sv-SE')} /{' '}
+                  {efficiency.lifetimeUsedKwh?.toLocaleString('sv-SE')} kWh)
+                </span>
+              )}
+            </div>
+          </div>
         )}
-      </div>
+
+      {/* Selected / hovered day readout */}
+      {(() => {
+        const effDay = efficiency?.daily?.find((d) => d.date === activeDay.date);
+        return (
+          <div className="nibe-chart-readout">
+            <strong>{formatDayFull(activeDay.date, todayStr)}</strong>
+            <span className="mono">
+              Totalt: {formatKwh(activeDay.totalKwh, 1)} ({formatSek(activeDay.totalCostSek, 1)})
+            </span>
+            <span className="mono" style={{ color: 'var(--accent)' }}>
+              <Flame size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
+              Värme: {formatKwh(activeDay.heatingKwh, 1)} ({formatSek(activeDay.heatingCostSek, 1)})
+            </span>
+            <span className="mono" style={{ color: 'var(--tone-warn)' }}>
+              <Droplets size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
+              Vatten: {formatKwh(activeDay.hotWaterKwh, 1)} ({formatSek(activeDay.hotWaterCostSek, 1)})
+            </span>
+            {effDay && effDay.cop != null && (
+              <span className="mono" style={{ color: 'var(--tone-good)' }}>
+                <Gauge size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
+                COP {effDay.cop.toFixed(2).replace('.', ',')}× ({effDay.producedKwh}/{effDay.usedKwh} kWh)
+              </span>
+            )}
+            {activeDay.elpatronKwh > 0.05 && (
+              <span className="mono" style={{ color: 'var(--tone-alert)' }}>
+                <Zap size={11} style={{ verticalAlign: -1, marginRight: 2 }} />
+                Elpatron: {formatKwh(activeDay.elpatronKwh, 1)}
+              </span>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Stacked Daily Bars */}
       <div className="nibe-energy-bars" role="img" aria-label="Daglig förbrukning värme och varmvatten">

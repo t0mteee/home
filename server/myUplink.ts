@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { NibeRoomSensor } from '../shared/types.js';
+import type { NibeEnergyCounters, NibeRoomSensor } from '../shared/types.js';
 import type { AppConfig } from './config.js';
 import { HOT_WATER_DEMAND_LABELS } from './nibeModbus.js';
 
@@ -62,6 +62,8 @@ export interface MyUplinkExtractedData {
   airflowDiffPressurePa: number | null;
   fanSpeedPct: number | null;
   pumpSpeedPct: number | null;
+  hotWaterMinutes: number | null;
+  energyCounters: NibeEnergyCounters | null;
   lastUpdated: string | null;
   error?: string;
 }
@@ -634,6 +636,61 @@ export class MyUplinkClient {
     });
 
     const addHoursTotal = addHoursTotalPt ? Number(addHoursTotalPt.value.toFixed(1)) : null;
+
+    // Energy counters (S-series myUplink): lifetime production/consumption + last-hour energy log
+    const totProdPt = findPoint(this.lastRawPoints, {
+      ids: ['28392'],
+      namePatterns: [/^tot\.?\s*production/i],
+      unitFilter: /kwh/i,
+      valueCheck: (v) => v >= 0,
+    });
+    const totConsPt = findPoint(this.lastRawPoints, {
+      ids: ['28393'],
+      namePatterns: [/^tot\.?\s*consumption/i],
+      unitFilter: /kwh/i,
+      valueCheck: (v) => v >= 0,
+    });
+    const prodPowerPt = findPoint(this.lastRawPoints, {
+      ids: ['24471'],
+      namePatterns: [/calc\.?\s*power\s*from\s*compressor/i],
+      unitFilter: /kw/i,
+      valueCheck: (v) => v >= 0 && v <= 30,
+    });
+    const usedPowerPt = findPoint(this.lastRawPoints, {
+      ids: ['22130'],
+      namePatterns: [/instantaneous\s*used\s*power/i],
+      unitFilter: /kw/i,
+      valueCheck: (v) => v >= 0 && v <= 30,
+    });
+    const hwAmountPt = findPoint(this.lastRawPoints, {
+      ids: ['29972'],
+      namePatterns: [/^hot\s*water\s*amount|varmvattenmängd|duschminuter/i],
+      unitFilter: /min/i,
+      valueCheck: (v) => v >= 0 && v <= 300,
+    });
+    const sumKwh = (ids: string[]): number | null => {
+      let sum = 0;
+      let found = false;
+      for (const id of ids) {
+        const p = this.lastRawPoints.find((x) => String(x.parameterId) === id);
+        if (p && Number.isFinite(p.value)) {
+          sum += p.value;
+          found = true;
+        }
+      }
+      return found ? Number(sum.toFixed(2)) : null;
+    };
+    const producedLastHourKwh = sumKwh(['25154', '25155']);
+    const usedLastHourKwh = sumKwh(['25158', '25159', '25162', '25163']);
+    const additionLastHourKwh = sumKwh(['25162', '25163']);
+    const hasAnyEnergy = Boolean(
+      totProdPt ||
+        totConsPt ||
+        prodPowerPt ||
+        usedPowerPt ||
+        producedLastHourKwh != null ||
+        usedLastHourKwh != null,
+    );
     const addHoursHotWater = addHoursHwPt ? Number(addHoursHwPt.value.toFixed(1)) : null;
     const addHoursHeating =
       addHoursTotal != null && addHoursHotWater != null
@@ -676,6 +733,18 @@ export class MyUplinkClient {
       airflowDiffPressurePa: diffPressurePt ? Number(diffPressurePt.value.toFixed(1)) : null,
       fanSpeedPct: fanPt ? Math.round(fanPt.value) : null,
       pumpSpeedPct: pumpPt ? Math.round(pumpPt.value) : null,
+      hotWaterMinutes: hwAmountPt ? Math.round(hwAmountPt.value) : null,
+      energyCounters: hasAnyEnergy
+        ? {
+            lifetimeProducedKwh: totProdPt ? Math.round(totProdPt.value) : null,
+            lifetimeUsedKwh: totConsPt ? Math.round(totConsPt.value) : null,
+            producedLastHourKwh,
+            usedLastHourKwh,
+            additionLastHourKwh,
+            producedPowerKw: prodPowerPt ? Number(prodPowerPt.value.toFixed(2)) : null,
+            usedPowerKw: usedPowerPt ? Number(usedPowerPt.value.toFixed(2)) : null,
+          }
+        : null,
       lastUpdated: new Date().toISOString(),
     };
 

@@ -345,6 +345,12 @@ async function buildLiveSnapshot(
     };
   }
 
+  // NIBE's own energy counters (produced vs used) + duschminuter from myUplink
+  if (nibe.connected && myUplinkData?.connected) {
+    nibe.hotWaterMinutes = myUplinkData.hotWaterMinutes ?? null;
+    nibe.energyCounters = myUplinkData.energyCounters ?? null;
+  }
+
   // Record elpatron & Heating/Hot-Water energy/cost sample for persistent daily history
   elpatronTracker.recordSample(nibe, gqlData?.currentPrice?.total ?? null);
   const elpatronHist = elpatronTracker.getSummary();
@@ -403,6 +409,7 @@ async function buildLiveSnapshot(
   nibe.historyLong = elpatronTracker.getLongHistory();
   nibe.energyBreakdown = elpatronTracker.getEnergyOverview(nibe);
   nibe.diagnostics = elpatronTracker.getDiagnostics();
+  nibe.efficiency = elpatronTracker.getEfficiency(nibe);
 
   // Enrich Growatt inverter device with local ShineWiFi/Grott real-time watts if configured
   const mergedDevices = dataApiDevices.map((d) => {

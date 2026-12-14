@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Droplets,
   Flame,
+  Gauge,
   Lightbulb,
   LineChart,
   Link2,
@@ -19,6 +20,7 @@ import {
   ShieldCheck,
   Sliders,
   Snowflake,
+  Zap,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type {
@@ -452,168 +454,313 @@ export function NibeCard({
         />
       )}
 
-      {activeTab === 'energy' && <NibeEnergyView energy={nibe.energyBreakdown} />}
+      {activeTab === 'energy' && (
+        <NibeEnergyView energy={nibe.energyBreakdown} efficiency={nibe.efficiency} />
+      )}
 
       {activeTab === 'overview' && (
         <>
-          <div className={`nibe-metrics-grid ${wirelessSensor ? 'has-five' : ''}`}>
-            <div className="nibe-metric">
+          {/* Tier 1: Primary 4-card hero KPI grid */}
+          <div className="nibe-hero-grid">
+            {/* 1. Temperatur (Inne + Trådlös + Ute) */}
+            <div className="nibe-metric nibe-hero-card">
               <span className="nibe-metric-label">
-                {primaryIndoorSensor ? primaryIndoorSensor.name : 'Innetemp'}
+                {primaryIndoorSensor ? `Inne · ${primaryIndoorSensor.name}` : 'Temperatur'}
               </span>
               <span className="nibe-metric-val">
                 {formatTemp(primaryIndoorSensor?.tempC ?? nibe.indoorTemp)}
               </span>
-              {!wirelessSensor && nibe.indoorHumidity != null && (
-                <span className="nibe-metric-sub">
-                  <Droplets size={11} /> {nibe.indoorHumidity.toFixed(0)} % RF
-                </span>
+              <div className="nibe-metric-sub-stack">
+                {wirelessSensor ? (
+                  <span className="nibe-metric-sub">
+                    {wirelessSensor.name} {formatTemp(wirelessSensor.tempC)}
+                    {(wirelessSensor.humidityPct ?? nibe.indoorHumidity) != null
+                      ? ` · ${Math.round(wirelessSensor.humidityPct ?? nibe.indoorHumidity ?? 0)}% RF`
+                      : ''}
+                  </span>
+                ) : (
+                  nibe.indoorHumidity != null && (
+                    <span className="nibe-metric-sub">
+                      <Droplets size={11} /> {nibe.indoorHumidity.toFixed(0)} % RF
+                    </span>
+                  )
+                )}
+                <span className="nibe-metric-sub">Ute {formatTemp(nibe.outdoorTemp)}</span>
+              </div>
+            </div>
+
+            {/* 2. Varmvatten & Duschminuter */}
+            <div className="nibe-metric nibe-hero-card">
+              <div className="nibe-metric-head">
+                <span className="nibe-metric-label">Varmvatten</span>
+                {nibe.settings?.hotWaterDemandLabel && (
+                  <span className="nibe-mini-pill">{nibe.settings.hotWaterDemandLabel}</span>
+                )}
+              </div>
+              {nibe.hotWaterMinutes != null ? (
+                <>
+                  <span
+                    className={`nibe-metric-val ${
+                      nibe.hotWaterMinutes >= 10
+                        ? 'good'
+                        : nibe.hotWaterMinutes >= 5
+                          ? 'warn'
+                          : 'alert'
+                    }`}
+                  >
+                    {nibe.hotWaterMinutes} min
+                  </span>
+                  <div className="nibe-metric-sub-stack">
+                    <span className="nibe-metric-sub">
+                      <Droplets size={11} /> Dusch · {formatTemp(nibe.hotWaterTemp)} topp
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="nibe-metric-val good">{formatTemp(nibe.hotWaterTemp)}</span>
+                  <div className="nibe-metric-sub-stack">
+                    <span className="nibe-metric-sub">Topp (BT7)</span>
+                  </div>
+                </>
               )}
             </div>
 
-            {/* Dedicated tile for wireless room sensor (temp + relative humidity) */}
-            {wirelessSensor && (
-              <div className="nibe-metric">
-                <span className="nibe-metric-label">{wirelessSensor.name}</span>
-                <span className="nibe-metric-val">{formatTemp(wirelessSensor.tempC)}</span>
-                {(wirelessSensor.humidityPct ?? nibe.indoorHumidity) != null && (
+            {/* 3. Gradminuter + tillsatsmarginal */}
+            <div className="nibe-metric nibe-hero-card">
+              <span className="nibe-metric-label">Gradminuter</span>
+              <span className={`nibe-metric-val ${gaugeTone}`}>
+                {nibe.degreeMinutes != null ? `${Math.round(nibe.degreeMinutes)} GM` : '—'}
+              </span>
+              <div className="meter-track nibe-mini-meter" title={`Start tillsats vid ${startDm} GM`}>
+                <div className={`meter-fill ${gaugeTone}`} style={{ width: `${progressPct}%` }} />
+              </div>
+              <span className="nibe-metric-sub">
+                {marginDm > 0 ? `${marginDm} GM kvar (${startDm})` : `Vid gräns (${startDm} GM)`}
+              </span>
+            </div>
+
+            {/* 4. Kompressor & Elpatron */}
+            <div className="nibe-metric nibe-hero-card">
+              <div className="nibe-metric-head">
+                <span className="nibe-metric-label">Kompressor / Elp</span>
+                <span className={`nibe-mini-pill ${elpatronActive ? 'is-alert' : 'is-good'}`}>
+                  {elpatronActive
+                    ? `Elp ${nibe.electricalAdditionKw?.toFixed(1).replace('.', ',')} kW`
+                    : 'Elp av'}
+                </span>
+              </div>
+              <span
+                className={`nibe-metric-val ${
+                  elpatronActive ? 'alert' : (nibe.compressorHz ?? 0) > 5 ? 'good' : ''
+                }`}
+              >
+                {nibe.compressorHz != null
+                  ? `${Math.round(nibe.compressorHz)} Hz`
+                  : elpatronActive
+                    ? `${nibe.electricalAdditionKw?.toFixed(1).replace('.', ',')} kW`
+                    : '—'}
+              </span>
+              <div className="nibe-metric-sub-stack">
+                {nibe.settings && nibe.settings.elpatronMinutesToday > 0 ? (
+                  <span className="nibe-metric-sub is-warn-text">
+                    <Zap size={11} /> Elp {nibe.settings.elpatronMinutesToday} min idag (
+                    {formatKwh(nibe.settings.elpatronKwhToday, 1)})
+                  </span>
+                ) : (
                   <span className="nibe-metric-sub">
-                    <Droplets size={11} />{' '}
-                    {Math.round(wirelessSensor.humidityPct ?? nibe.indoorHumidity ?? 0)} % RF
+                    {nibe.compressorStatus || nibe.operatingMode || 'Redo'}
                   </span>
                 )}
               </div>
-            )}
-
-            <div className="nibe-metric">
-              <span className="nibe-metric-label">Utetemp</span>
-              <span className="nibe-metric-val">{formatTemp(nibe.outdoorTemp)}</span>
-            </div>
-
-            <div className="nibe-metric">
-              <span className="nibe-metric-label">Varmvatten</span>
-              <span className="nibe-metric-val good">{formatTemp(nibe.hotWaterTemp)}</span>
-              {nibe.settings?.hotWaterDemandLabel && (
-                <span className="nibe-metric-sub">{nibe.settings.hotWaterDemandLabel}</span>
-              )}
-            </div>
-
-            <div className="nibe-metric">
-              <span className="nibe-metric-label">Elpatron</span>
-              <span className={`nibe-metric-val ${elpatronActive ? 'alert' : 'good'}`}>
-                {nibe.electricalAdditionKw == null
-                  ? '—'
-                  : elpatronActive
-                    ? `${nibe.electricalAdditionKw.toFixed(1)} kW`
-                    : 'Av'}
-              </span>
-              {nibe.settings && (
-                <span className="nibe-metric-sub">
-                  {nibe.settings.elpatronMinutesToday > 0
-                    ? `${nibe.settings.elpatronMinutesToday} min idag`
-                    : `${marginDm} GM kvar`}
-                </span>
-              )}
             </div>
           </div>
 
-          <div className="stat-row">
+          {/* Tier 2: Featured Verkningsgrad (COP) + Skapad vs Använd energi */}
+          {(() => {
+            const eff = nibe.efficiency;
+            const hasTodayCounter =
+              eff?.producedTodayKwh != null &&
+              eff?.usedTodayKwh != null &&
+              eff.usedTodayKwh >= 2;
+            const hasHour =
+              eff?.producedLastHourKwh != null &&
+              eff?.usedLastHourKwh != null &&
+              eff.usedLastHourKwh > 0.05;
+            const hasNow =
+              eff?.producedPowerKw != null &&
+              eff?.usedPowerKw != null &&
+              eff.usedPowerKw > 0.15;
+            const hasLifetime =
+              eff?.lifetimeProducedKwh != null && eff?.lifetimeUsedKwh != null;
+
+            const primaryCop = hasTodayCounter
+              ? eff.copToday
+              : hasHour
+                ? eff.copLastHour
+                : hasNow
+                  ? eff.copNow
+                  : (eff?.copLifetime ?? null);
+            const primaryScope = hasTodayCounter
+              ? 'Idag'
+              : hasHour
+                ? 'Senaste timmen'
+                : hasNow
+                  ? 'Just nu'
+                  : 'Totalt';
+            const copTone =
+              primaryCop == null
+                ? 'neutral'
+                : primaryCop >= 3.0
+                  ? 'good'
+                  : primaryCop >= 2.3
+                    ? 'warn'
+                    : 'alert';
+
+            const fmtDec = (v: number, dec = 1) =>
+              v.toLocaleString('sv-SE', {
+                minimumFractionDigits: dec,
+                maximumFractionDigits: dec,
+              });
+
+            const showEnergyBar = Boolean(
+              eff || (nibe.energyBreakdown && nibe.energyBreakdown.today.totalKwh > 0),
+            );
+            if (!showEnergyBar) return null;
+
+            return (
+              <div className="nibe-efficiency-card">
+                {eff && (hasTodayCounter || hasHour || hasNow || hasLifetime) && (
+                  <div className="nibe-efficiency-main">
+                    <div className="nibe-cop-badge-wrap">
+                      <span className="nibe-metric-label">
+                        <Gauge size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
+                        Verkningsgrad ({primaryScope})
+                      </span>
+                      <div className="nibe-cop-line">
+                        <strong className={`nibe-cop-big mono ${copTone}`}>
+                          {primaryCop != null ? `${fmtDec(primaryCop, 1)}×` : '—'}
+                        </strong>
+                        <span className="nibe-cop-caption">
+                          {primaryCop != null ? `COP ${fmtDec(primaryCop, 2)}` : 'Samlar data'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="nibe-energy-io-grid">
+                      {hasTodayCounter && (
+                        <div className="nibe-io-cell">
+                          <span>Idag (skapad / använd)</span>
+                          <strong className="mono">
+                            {eff.producedTodayKwh} / {eff.usedTodayKwh} kWh
+                          </strong>
+                        </div>
+                      )}
+                      {hasHour && (
+                        <div className="nibe-io-cell">
+                          <span>Senaste h (skapad / använd)</span>
+                          <strong className="mono">
+                            {fmtDec(eff.producedLastHourKwh!, 2)} / {fmtDec(eff.usedLastHourKwh!, 2)} kWh
+                            {eff.copLastHour != null && hasTodayCounter
+                              ? ` (${fmtDec(eff.copLastHour, 1)}×)`
+                              : ''}
+                          </strong>
+                        </div>
+                      )}
+                      {hasNow && !hasHour && (
+                        <div className="nibe-io-cell">
+                          <span>Effekt nu (skapad / använd)</span>
+                          <strong className="mono">
+                            {fmtDec(eff.producedPowerKw!, 2)} / {fmtDec(eff.usedPowerKw!, 2)} kW
+                          </strong>
+                        </div>
+                      )}
+                      {hasLifetime && (
+                        <div className="nibe-io-cell">
+                          <span>Totalt (skapad / använd)</span>
+                          <strong className="mono">
+                            {eff.lifetimeProducedKwh!.toLocaleString('sv-SE')} /{' '}
+                            {eff.lifetimeUsedKwh!.toLocaleString('sv-SE')} kWh
+                            {eff.copLifetime != null ? ` · ${fmtDec(eff.copLifetime, 1)}×` : ''}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {nibe.energyBreakdown && nibe.energyBreakdown.today.totalKwh > 0 && (
+                  <button
+                    type="button"
+                    className="nibe-efficiency-footer"
+                    onClick={() => setActiveTab('energy')}
+                    title="Öppna Energi-fliken för dag för dag-historik"
+                  >
+                    <span className="nibe-efficiency-split">
+                      <strong>El idag:</strong>
+                      <span className="mono" style={{ color: 'var(--accent)' }}>
+                        Värme {formatKwh(nibe.energyBreakdown.today.heatingKwh, 1)} (
+                        {formatSek(nibe.energyBreakdown.today.heatingCostSek, 1)})
+                      </span>
+                      <span className="mono" style={{ color: 'var(--tone-warn)' }}>
+                        Vatten {formatKwh(nibe.energyBreakdown.today.hotWaterKwh, 1)} (
+                        {formatSek(nibe.energyBreakdown.today.hotWaterCostSek, 1)})
+                      </span>
+                    </span>
+                    <span className="nibe-efficiency-link">Dag för dag →</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Tier 3: Technical details row (Framledning/Retur moved down here + ventilation/pump) */}
+          <div className="stat-row nibe-tech-row">
             <div className="stat-cell">
               <span>Framledning / Retur</span>
               <strong>
                 {formatTemp(nibe.supplyTemp)} / {formatTemp(nibe.returnTemp)}
                 {nibe.deltaT != null ? ` (Δ${nibe.deltaT.toFixed(1).replace('.', ',')}°)` : ''}
               </strong>
-            </div>
-            <div className="stat-cell">
-              <span>Kompressor</span>
-              <strong>
-                {nibe.compressorHz != null
-                  ? `${nibe.compressorHz.toLocaleString('sv-SE', { maximumFractionDigits: 1 })} Hz`
-                  : '—'}
-                {nibe.compressorStatus ? ` · ${nibe.compressorStatus}` : ''}
-              </strong>
-            </div>
-            <div className="stat-cell">
-              <span>Gradminuter</span>
-              <strong>
-                {nibe.degreeMinutes != null ? `${Math.round(nibe.degreeMinutes)} GM` : '—'}
-              </strong>
-            </div>
-          </div>
-
-          {(nibe.exhaustAirTemp != null ||
-            nibe.extractAirTemp != null ||
-            nibe.airflowM3h != null ||
-            nibe.airflowDiffPressurePa != null ||
-            nibe.fanSpeedPct != null ||
-            nibe.pumpSpeedPct != null ||
-            nibe.calculatedSupplyTemp != null) && (
-            <div className="stat-row">
-              {(nibe.exhaustAirTemp != null || nibe.extractAirTemp != null) && (
-                <div className="stat-cell">
-                  <span>Frånluft → Avluft</span>
-                  <strong>
-                    {formatTemp(nibe.exhaustAirTemp)} → {formatTemp(nibe.extractAirTemp)}
-                  </strong>
-                </div>
-              )}
-              {nibe.airflowM3h != null && (
-                <div className="stat-cell">
-                  <span>Luftflöde (BP16)</span>
-                  <strong>
-                    {Math.round(nibe.airflowM3h)} m³/h
-                    {nibe.airflowRefM3h != null ? ` (ref ${Math.round(nibe.airflowRefM3h)})` : ''}
-                  </strong>
-                </div>
-              )}
-              {nibe.airflowDiffPressurePa != null && (
-                <div className="stat-cell">
-                  <span>Difftryck luftflöde</span>
-                  <strong>
-                    {nibe.airflowDiffPressurePa.toFixed(1).replace('.', ',')} Pa
-                  </strong>
-                </div>
-              )}
-              {(nibe.fanSpeedPct != null || nibe.pumpSpeedPct != null) && (
-                <div className="stat-cell">
-                  <span>Fläkt / Pump</span>
-                  <strong>
-                    {nibe.fanSpeedPct != null ? `${nibe.fanSpeedPct} %` : '—'} /{' '}
-                    {nibe.pumpSpeedPct != null ? `${nibe.pumpSpeedPct} %` : '—'}
-                  </strong>
-                </div>
-              )}
               {nibe.calculatedSupplyTemp != null && (
-                <div className="stat-cell">
-                  <span>Beräknad framledning</span>
-                  <strong>{formatTemp(nibe.calculatedSupplyTemp)}</strong>
-                </div>
+                <span className="stat-sub">Beräknad {formatTemp(nibe.calculatedSupplyTemp)}</span>
               )}
             </div>
-          )}
 
-          {nibe.energyBreakdown && nibe.energyBreakdown.today.totalKwh > 0 && (
-            <button
-              type="button"
-              className="nibe-today-energy-strip"
-              onClick={() => setActiveTab('energy')}
-              title="Öppna Energi-fliken för dag för dag-historik"
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <strong style={{ color: 'var(--ink)' }}>Idag (NIBE):</strong>
-                <span className="mono" style={{ color: 'var(--accent)' }}>
-                  Värme {formatKwh(nibe.energyBreakdown.today.heatingKwh, 1)} (
-                  {formatSek(nibe.energyBreakdown.today.heatingCostSek, 1)})
-                </span>
-                <span className="mono" style={{ color: 'var(--tone-warn)' }}>
-                  Vatten {formatKwh(nibe.energyBreakdown.today.hotWaterKwh, 1)} (
-                  {formatSek(nibe.energyBreakdown.today.hotWaterCostSek, 1)})
-                </span>
-              </span>
-              <span style={{ color: 'var(--ink-muted)', fontSize: '0.72rem' }}>Dag för dag →</span>
-            </button>
-          )}
+            {(nibe.exhaustAirTemp != null || nibe.extractAirTemp != null) && (
+              <div className="stat-cell">
+                <span>Frånluft → Avluft</span>
+                <strong>
+                  {formatTemp(nibe.exhaustAirTemp)} → {formatTemp(nibe.extractAirTemp)}
+                </strong>
+              </div>
+            )}
+
+            {nibe.airflowM3h != null && (
+              <div className="stat-cell">
+                <span>Luftflöde (BP16)</span>
+                <strong>
+                  {Math.round(nibe.airflowM3h)} m³/h
+                  {nibe.airflowDiffPressurePa != null
+                    ? ` · ${Math.round(nibe.airflowDiffPressurePa)} Pa`
+                    : ''}
+                </strong>
+                {nibe.airflowRefM3h != null && (
+                  <span className="stat-sub">Ref {Math.round(nibe.airflowRefM3h)} m³/h</span>
+                )}
+              </div>
+            )}
+
+            {(nibe.fanSpeedPct != null || nibe.pumpSpeedPct != null) && (
+              <div className="stat-cell">
+                <span>Fläkt / Pump</span>
+                <strong>
+                  {nibe.fanSpeedPct != null ? `${nibe.fanSpeedPct} %` : '—'} /{' '}
+                  {nibe.pumpSpeedPct != null ? `${nibe.pumpSpeedPct} %` : '—'}
+                </strong>
+              </div>
+            )}
+          </div>
 
           {nibe.connected && nibe.writable && (
             <div className="nibe-control-stack">
@@ -1152,7 +1299,7 @@ export function NibeCard({
                 <strong>Spärra elpatron vid högt elpris (Modbus AUX 2740=3)</strong>
                 <span>
                   Blockerar direktel under dyra timmar så länge innetemp ≥ {autopilot.config.minIndoorTemp} °C
-                  och utetemp &gt; -10 °C (släpps direkt om det blir kallt).
+                  och utetemp &gt; -15 °C (släpps direkt om det blir kallt inne).
                 </span>
               </div>
             </label>

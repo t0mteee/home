@@ -247,8 +247,50 @@ export interface NibeTelemetry {
   historyLong?: NibeHistorySample[]; // Hourly averages up to 30 days
   energyBreakdown?: NibeEnergyOverview;
   diagnostics?: NibeDiagnosticAlert[];
+  hotWaterMinutes?: number | null; // "Hot water amount" (duschminuter, id 29972)
+  energyCounters?: NibeEnergyCounters | null; // Raw NIBE lifetime + last-hour counters (myUplink)
+  efficiency?: NibeEfficiency | null; // Produced vs used energy & COP
   lastUpdated: string | null;
   error?: string;
+}
+
+export interface NibeEnergyCounters {
+  lifetimeProducedKwh: number | null; // 28392 Tot. production
+  lifetimeUsedKwh: number | null; // 28393 Tot. consumption
+  producedLastHourKwh: number | null; // 25154 + 25155
+  usedLastHourKwh: number | null; // 25158 + 25159 + 25162 + 25163
+  additionLastHourKwh: number | null; // 25162 + 25163
+  producedPowerKw: number | null; // 24471 calc. power from compressor
+  usedPowerKw: number | null; // 22130 instantaneous used power
+}
+
+export interface NibeEfficiencyDay {
+  date: string;
+  producedKwh: number;
+  usedKwh: number;
+  cop: number | null;
+  elpatronKwh: number;
+  minDegreeMinutes: number | null;
+  avgOutdoorTemp: number | null;
+}
+
+export interface NibeEfficiency {
+  producedTodayKwh: number | null;
+  usedTodayKwh: number | null;
+  copToday: number | null;
+  produced7dKwh: number | null;
+  used7dKwh: number | null;
+  cop7d: number | null;
+  producedLastHourKwh: number | null;
+  usedLastHourKwh: number | null;
+  copLastHour: number | null;
+  producedPowerKw: number | null;
+  usedPowerKw: number | null;
+  copNow: number | null;
+  copLifetime: number | null;
+  lifetimeProducedKwh: number | null;
+  lifetimeUsedKwh: number | null;
+  daily: NibeEfficiencyDay[]; // ascending, up to 14 days
 }
 
 export interface SolarForecastHour {
